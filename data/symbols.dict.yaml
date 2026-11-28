@@ -1,0 +1,29 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# rime-emoji-plus 符号短语
+# 输入编码（英文名）直接得到符号；由 table_translator@symbols 使用。
+---
+name: symbols
+version: "1.0"
+sort: original
+use_preset_vocabulary: false
+columns:
+  - text
+  - code
+  - weight
+...
+α	alpha	100
+β	beta	100
+γ	gamma	100
+δ	delta	100
+θ	theta	100
+λ	lambda	100
+μ	micro	100
+°	deg	100
+℃	degc	100
+±	pm	100
+≈	approx	100
+√	sqrt	100
+→	arrow	100
+×	times	100
