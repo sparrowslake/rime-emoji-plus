@@ -46,3 +46,329 @@ function New-SchemaContent {
     if ($open) { throw "模块块未闭合：$open" }
     return (($out -join "`n") + "`n")
 }
+
+function Write-TextFileNoBom {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text
+    )
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Read-TextFileUtf8 {
+    param([Parameter(Mandatory)][string]$Path)
+    return [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+}
+
+function Find-WeaselDir {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    foreach ($key in @('HKCU:\Software\Rime\Weasel', 'HKLM:\SOFTWARE\Rime\Weasel', 'HKLM:\SOFTWARE\WOW6432Node\Rime\Weasel')) {
+        $item = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        foreach ($name in @('WeaselRoot', 'InstallDir')) {
+            $value = $item.$name
+            if ($value) { $candidates.Add([string]$value) }
+        }
+    }
+    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $base -or -not (Test-Path $base)) { continue }
+        Get-ChildItem -Path $base -Directory -Filter 'weasel-*' -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { $candidates.Add($_.FullName) }
+    }
+    foreach ($dir in $candidates) {
+        if (Test-Path -LiteralPath (Join-Path $dir 'WeaselDeployer.exe')) { return $dir }
+    }
+    return $null
+}
+
+function Find-RimeUserDir {
+    $item = Get-ItemProperty -Path 'HKCU:\Software\Rime\Weasel' -ErrorAction SilentlyContinue
+    if ($item -and $item.RimeUserDir) {
+        $dir = [string]$item.RimeUserDir
+        if ($dir -and (Test-Path $dir)) { return $dir }
+    }
+    $default = Join-Path $env:APPDATA 'Rime'
+    if (Test-Path $default) { return $default }
+    return $null
+}
+
+$script:ModuleFiles = @{
+    emoji = @(
+        [pscustomobject]@{ Source = 'lua/emoji_rank.lua'; Target = 'lua/emoji_rank.lua' },
+        [pscustomobject]@{ Source = 'data/opencc/emoji.json'; Target = 'opencc/emoji.json' },
+        [pscustomobject]@{ Source = 'data/opencc/emoji_word.txt'; Target = 'opencc/emoji_word.txt' },
+        [pscustomobject]@{ Source = 'data/opencc/emoji_category.txt'; Target = 'opencc/emoji_category.txt' }
+    )
+    english = @(
+        [pscustomobject]@{ Source = 'lua/en_rank.lua'; Target = 'lua/en_rank.lua' },
+        [pscustomobject]@{ Source = 'data/english_words.lua'; Target = 'lua/english_words.lua' },
+        [pscustomobject]@{ Source = 'data/easy_en.dict.yaml'; Target = 'easy_en.dict.yaml' },
+        [pscustomobject]@{ Source = 'data/easy_en.schema.yaml'; Target = 'easy_en.schema.yaml' }
+    )
+    symbols = @(
+        [pscustomobject]@{ Source = 'data/symbols.dict.yaml'; Target = 'symbols.dict.yaml' }
+    )
+    page_size = @()
+}
+
+function Get-ModuleFileMap {
+    param([string[]]$Modules)
+    $result = @()
+    foreach ($m in @($Modules)) {
+        if (-not $m) { continue }
+        if (-not $script:ModuleFiles.ContainsKey($m)) { throw "未知模块：$m" }
+        $result += $script:ModuleFiles[$m]
+    }
+    return $result
+}
+
+function Get-PlannedTargets {
+    param([string[]]$Modules)
+    $targets = @('luna_pinyin_emoji.schema.yaml', 'default.custom.yaml')
+    foreach ($f in (Get-ModuleFileMap -Modules $Modules)) { $targets += $f.Target }
+    return ($targets | Select-Object -Unique)
+}
+
+function New-BackupDir {
+    param([Parameter(Mandatory)][string]$RimeUserDir)
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $baseName = "backup-$stamp"
+    $path = Join-Path $RimeUserDir $baseName
+    $i = 1
+    while (Test-Path -LiteralPath $path) {
+        $path = Join-Path $RimeUserDir "$baseName-$i"
+        $i++
+    }
+    New-Item -ItemType Directory -Path $path -Force | Out-Null
+    return $path
+}
+
+function Backup-RimeFiles {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][string[]]$RelativePaths,
+        [Parameter(Mandatory)][string]$BackupDir
+    )
+    $names = @()
+    foreach ($rel in $RelativePaths) {
+        $src = Join-Path $RimeUserDir $rel
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $dst = Join-Path $BackupDir $rel
+        $dstDir = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        $names += $rel
+    }
+    $text = ($names -join "`n")
+    if ($names.Count -gt 0) { $text += "`n" }
+    Write-TextFileNoBom -Path (Join-Path $BackupDir 'backup-manifest.txt') -Text $text
+}
+
+function Write-InstallManifest {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][System.Collections.Specialized.OrderedDictionary]$Entries
+    )
+    $lines = @('# rime-emoji-plus manifest v1')
+    foreach ($key in $Entries.Keys) {
+        $flag = if ($Entries[$key]) { '1' } else { '0' }
+        $lines += "$key`t$flag"
+    }
+    Write-TextFileNoBom -Path (Join-Path $RimeUserDir 'rime-emoji-plus.manifest') -Text (($lines -join "`n") + "`n")
+}
+
+function Read-InstallManifest {
+    param([Parameter(Mandatory)][string]$RimeUserDir)
+    $result = [ordered]@{}
+    $path = Join-Path $RimeUserDir 'rime-emoji-plus.manifest'
+    if (-not (Test-Path -LiteralPath $path)) { return $result }
+    foreach ($line in [System.IO.File]::ReadAllLines($path, [System.Text.Encoding]::UTF8)) {
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $parts = $line -split "`t"
+        if ($parts.Count -ne 2) { continue }
+        $result[$parts[0]] = ($parts[1] -eq '1')
+    }
+    return $result
+}
+
+function Merge-InstallManifest {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][System.Collections.Specialized.OrderedDictionary]$Entries
+    )
+    $existing = Read-InstallManifest -RimeUserDir $RimeUserDir
+    $merged = [ordered]@{}
+    foreach ($k in $existing.Keys) { $merged[$k] = $existing[$k] }
+    foreach ($k in $Entries.Keys) {
+        if (-not $merged.Contains($k)) { $merged[$k] = $Entries[$k] }
+    }
+    Write-InstallManifest -RimeUserDir $RimeUserDir -Entries $merged
+}
+
+function Restore-FromBackup {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+    $dirs = @(Get-ChildItem -Path $RimeUserDir -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending)
+    foreach ($d in $dirs) {
+        $src = Join-Path $d.FullName $RelativePath
+        if (Test-Path -LiteralPath $src) {
+            $dst = Join-Path $RimeUserDir $RelativePath
+            $dstDir = Split-Path -Parent $dst
+            if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+            return $d.FullName
+        }
+    }
+    return $null
+}
+
+function Update-SchemaListText {
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][string]$SchemaId,
+        [switch]$Remove
+    )
+    $entry = "- {schema: $SchemaId}"
+    $entryPattern = '^\s*-\s*\{\s*schema:\s*' + [regex]::Escape($SchemaId) + '\s*\}\s*$'
+
+    if ($Text.Length -eq 0) {
+        if ($Remove) { return '' }
+        return "patch:`n  schema_list:`n    $entry`n"
+    }
+
+    $nl = if ($Text -match "`r`n") { "`r`n" } else { "`n" }
+    $trailing = $Text.EndsWith("`n")
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.AddRange([string[]]($Text -split "`r?`n"))
+    if ($trailing) { $lines.RemoveAt($lines.Count - 1) }
+
+    $existing = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match $entryPattern) { $existing = $i; break }
+    }
+
+    if ($Remove) {
+        if ($existing -lt 0) { return $Text }
+        $lines.RemoveAt($existing)
+        $out = ($lines -join $nl)
+        if ($trailing) { $out += $nl }
+        return $out
+    }
+    if ($existing -ge 0) { return $Text }
+
+    $patchAt = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^patch:\s*(#.*)?$') { $patchAt = $i; break }
+    }
+    if ($patchAt -lt 0) {
+        $lines.Add('')
+        $lines.Add('patch:')
+        $lines.Add('  schema_list:')
+        $lines.Add("    $entry")
+    } else {
+        $listAt = -1
+        $listIndent = '  '
+        for ($i = $patchAt + 1; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+            if ($line.Trim() -eq '') { continue }
+            if ($line -match '^(\s*)\S' -and $Matches[1].Length -eq 0) { break }
+            if ($line -match '^(\s*)schema_list:\s*(#.*)?$') {
+                $listAt = $i
+                $listIndent = $Matches[1]
+                break
+            }
+            if ($line -match '^\s*schema_list:') {
+                throw "schema_list 不是块序列写法（$($line.Trim())）"
+            }
+        }
+        if ($listAt -lt 0) {
+            $lines.Insert($patchAt + 1, ($listIndent + 'schema_list:'))
+            $lines.Insert($patchAt + 2, ($listIndent + "  $entry"))
+        } else {
+            $itemIndent = $null
+            $lastItem = $listAt
+            for ($i = $listAt + 1; $i -lt $lines.Count; $i++) {
+                $line = $lines[$i]
+                if ($line.Trim() -eq '') { continue }
+                if ($line -match '^(\s*)-(\s|$)') {
+                    if ($Matches[1].Length -le $listIndent.Length) { break }
+                    if ($null -eq $itemIndent) { $itemIndent = $Matches[1] }
+                    $lastItem = $i
+                    continue
+                }
+                if ($line -match '^(\s*)\S' -and $Matches[1].Length -gt $listIndent.Length) { continue }
+                break
+            }
+            if ($null -eq $itemIndent) { $itemIndent = $listIndent + '  ' }
+            $lines.Insert($lastItem + 1, ($itemIndent + $entry))
+        }
+    }
+
+    $out = ($lines -join $nl)
+    if ($trailing) { $out += $nl }
+    return $out
+}
+
+function Test-EmptyPatchSkeleton {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line.Trim() -eq '') { continue }
+        if ($line -match '^\s*(patch|schema_list):\s*$') { continue }
+        return $false
+    }
+    return $true
+}
+
+function Get-DeployErrors {
+    param(
+        [Parameter(Mandatory)][string]$LogDir,
+        [Parameter(Mandatory)][datetime]$Since
+    )
+    $errors = @()
+    if (-not (Test-Path $LogDir)) { return $errors }
+    $logs = @(Get-ChildItem -Path $LogDir -Filter '*.log' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $Since })
+    foreach ($log in $logs) {
+        foreach ($hit in @(Select-String -Path $log.FullName -Pattern 'ERROR' -ErrorAction SilentlyContinue)) {
+            $errors += "$($log.Name):$($hit.LineNumber): $($hit.Line.Trim())"
+        }
+    }
+    return $errors
+}
+
+function Invoke-WeaselDeploy {
+    param([Parameter(Mandatory)][string]$WeaselDir)
+    $deployer = Join-Path $WeaselDir 'WeaselDeployer.exe'
+    if (-not (Test-Path -LiteralPath $deployer)) { throw "找不到 $deployer" }
+    $since = (Get-Date).AddSeconds(-2)
+    $proc = Start-Process -FilePath $deployer -ArgumentList '/deploy' -WorkingDirectory $WeaselDir -Wait -PassThru
+    if ($proc.ExitCode -ne 0) { throw "WeaselDeployer.exe /deploy 退出码 $($proc.ExitCode)" }
+    $logDir = Join-Path $env:TEMP 'rime.weasel'
+    $errors = @(Get-DeployErrors -LogDir $logDir -Since $since)
+    if ($errors.Count -gt 0) {
+        throw ("部署日志出现 ERROR：`n" + (($errors | Select-Object -First 5) -join "`n"))
+    }
+}
+
+function Restart-Weasel {
+    param([Parameter(Mandatory)][string]$WeaselDir)
+    $stop = Join-Path $WeaselDir 'stop_service.bat'
+    if (Test-Path -LiteralPath $stop) { & $stop | Out-Null }
+    Start-Sleep -Milliseconds 500
+    $start = Join-Path $WeaselDir 'start_service.bat'
+    if (-not (Test-Path -LiteralPath $start)) { throw "找不到 $start" }
+    Start-Process -FilePath $start -WorkingDirectory $WeaselDir -WindowStyle Hidden | Out-Null
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 250
+        if (Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue) { return }
+    }
+    throw 'WeaselServer.exe 未能在 5 秒内启动'
+}
