@@ -100,4 +100,52 @@ try {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Write-Host '== 部署日志扫描 =='
+$dl = Join-Path $env:TEMP ('rep-deploy-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $dl | Out-Null
+try {
+    $logPath = Join-Path $dl 'rime.weasel.test.INFO.log'
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($logPath, "ERROR legacy failure`nI20261128 11:00:00.000000 1 engine.cc:1] ok`n", $utf8)
+    $all = @(Get-DeployErrors -LogDir $dl -Since (Get-Date).AddMinutes(-1))
+    Assert-Equal 1 $all.Count '无偏移时旧 ERROR 行可见（兼容行为）'
+    $offsets = @{}
+    $offsets[$logPath] = [long](Get-Item -LiteralPath $logPath).Length
+    $none = @(Get-DeployErrors -LogDir $dl -Since (Get-Date).AddMinutes(-1) -Offsets $offsets)
+    Assert-Equal 0 $none.Count '有偏移时不扫描历史内容'
+    [System.IO.File]::AppendAllText($logPath, "E20261128 11:16:13.526852 15352 engine.cc:400] boom`nI20261128 11:16:14.000000 15352 engine.cc:401] fine`n", $utf8)
+    $fresh = @(Get-DeployErrors -LogDir $dl -Since (Get-Date).AddMinutes(-1) -Offsets $offsets)
+    Assert-Equal 1 $fresh.Count 'glog E 行被识别为部署错误'
+    Assert-True ($fresh[0] -match 'boom') '错误内容含具体消息'
+} finally { Remove-Item -LiteralPath $dl -Recurse -Force }
+
+Write-Host '== 重启判定 =='
+$t0 = Get-Date
+$old = [pscustomobject]@{ Id = 100; StartTime = $t0.AddMinutes(-5) }
+$new = [pscustomobject]@{ Id = 200; StartTime = $t0 }
+Assert-True (Test-WeaselRestarted -BeforeIds @(100) -Processes @($new) -Since $t0) '新 PID 视为已重启'
+Assert-True (-not (Test-WeaselRestarted -BeforeIds @(100) -Processes @($old) -Since $t0)) '旧 PID 旧启动时间视为未重启'
+Assert-True (-not (Test-WeaselRestarted -BeforeIds @(100) -Processes @() -Since $t0)) '无进程视为未重启'
+Assert-True (Test-WeaselRestarted -BeforeIds @(100) -Processes @([pscustomobject]@{ Id = 100; StartTime = $t0.AddSeconds(1) }) -Since $t0) 'PID 复用但启动时间更新视为已重启'
+
+Write-Host '== patch 流式写法防护 =='
+Assert-Throws { Update-SchemaListText -Text "patch: {}`n" -SchemaId 'luna_pinyin_emoji' } 'patch: {} 必须报错'
+
+Write-Host '== Complete-Tests 空检查防护 =='
+$ct = Join-Path $env:TEMP ('rep-ct-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $ct | Out-Null
+try {
+    $commonPath = Join-Path $repo 'tests/_common.ps1'
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $probe0 = Join-Path $ct 'probe0.ps1'
+    [System.IO.File]::WriteAllText($probe0, (". '" + $commonPath + "'`nComplete-Tests 'probe-zero'`n"), $utf8)
+    $out0 = (& powershell -NoProfile -ExecutionPolicy Bypass -File $probe0 2>&1 | Out-String)
+    Assert-Equal 1 $LASTEXITCODE '0 项检查时退出码 1'
+    Assert-True ($out0 -match '没有执行任何检查') '0 项检查时有提示'
+    $probe1 = Join-Path $ct 'probe1.ps1'
+    [System.IO.File]::WriteAllText($probe1, (". '" + $commonPath + "'`nAssert-True `$true 'x'`nComplete-Tests 'probe-one'`n"), $utf8)
+    $out1 = (& powershell -NoProfile -ExecutionPolicy Bypass -File $probe1 2>&1 | Out-String)
+    Assert-Equal 0 $LASTEXITCODE '有检查且通过时退出码 0'
+} finally { Remove-Item -LiteralPath $ct -Recurse -Force }
+
 Complete-Tests 'lib'

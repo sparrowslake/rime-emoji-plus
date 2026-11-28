@@ -69,6 +69,10 @@ function Assert-AsciiOnly {
 function Complete-Tests {
     param([Parameter(Mandatory)][string]$Name)
     Write-Host ''
+    if ($script:Checks -eq 0) {
+        Write-Host "$Name : 没有执行任何检查（0 项）" -ForegroundColor Red
+        exit 1
+    }
     if ($script:Failures -gt 0) {
         Write-Host "$Name : $($script:Failures) 项失败 / 共 $($script:Checks) 项" -ForegroundColor Red
         exit 1

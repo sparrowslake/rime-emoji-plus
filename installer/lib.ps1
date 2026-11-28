@@ -267,6 +267,9 @@ function Update-SchemaListText {
     $patchAt = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^patch:\s*(#.*)?$') { $patchAt = $i; break }
+        if ($lines[$i] -match '^patch:\s*\S') {
+            throw "patch 不是块写法（$($lines[$i].Trim())），请改为块写法后再运行"
+        }
     }
     if ($patchAt -lt 0) {
         $lines.Add('')
@@ -327,18 +330,44 @@ function Test-EmptyPatchSkeleton {
     return $true
 }
 
+function Read-AppendedText {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][long]$Offset
+    )
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        if ($Offset -gt $fs.Length) { $Offset = $fs.Length }
+        [void]$fs.Seek($Offset, [System.IO.SeekOrigin]::Begin)
+        $reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+        return $reader.ReadToEnd()
+    } finally {
+        $fs.Dispose()
+    }
+}
+
 function Get-DeployErrors {
     param(
         [Parameter(Mandatory)][string]$LogDir,
-        [Parameter(Mandatory)][datetime]$Since
+        [Parameter(Mandatory)][datetime]$Since,
+        [hashtable]$Offsets
     )
     $errors = @()
     if (-not (Test-Path $LogDir)) { return $errors }
     $logs = @(Get-ChildItem -Path $LogDir -Filter '*.log' -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -ge $Since })
     foreach ($log in $logs) {
-        foreach ($hit in @(Select-String -Path $log.FullName -Pattern 'ERROR' -ErrorAction SilentlyContinue)) {
-            $errors += "$($log.Name):$($hit.LineNumber): $($hit.Line.Trim())"
+        $text = if ($Offsets -and $Offsets.ContainsKey($log.FullName)) {
+            Read-AppendedText -Path $log.FullName -Offset ([long]$Offsets[$log.FullName])
+        } else {
+            [System.IO.File]::ReadAllText($log.FullName)
+        }
+        $lineNo = 0
+        foreach ($line in ($text -split "`r?`n")) {
+            $lineNo++
+            if ($line -match '^E\d{8}\s|ERROR') {
+                $errors += "$($log.Name):${lineNo}: $($line.Trim())"
+            }
         }
     }
     return $errors
@@ -349,26 +378,60 @@ function Invoke-WeaselDeploy {
     $deployer = Join-Path $WeaselDir 'WeaselDeployer.exe'
     if (-not (Test-Path -LiteralPath $deployer)) { throw "找不到 $deployer" }
     $since = (Get-Date).AddSeconds(-2)
+    $logDir = Join-Path $env:TEMP 'rime.weasel'
+    $offsets = @{}
+    if (Test-Path -LiteralPath $logDir) {
+        foreach ($f in @(Get-ChildItem -Path $logDir -Filter '*.log' -ErrorAction SilentlyContinue)) {
+            $offsets[$f.FullName] = [long]$f.Length
+        }
+    }
     $proc = Start-Process -FilePath $deployer -ArgumentList '/deploy' -WorkingDirectory $WeaselDir -Wait -PassThru
     if ($proc.ExitCode -ne 0) { throw "WeaselDeployer.exe /deploy 退出码 $($proc.ExitCode)" }
-    $logDir = Join-Path $env:TEMP 'rime.weasel'
-    $errors = @(Get-DeployErrors -LogDir $logDir -Since $since)
+    $errors = @(Get-DeployErrors -LogDir $logDir -Since $since -Offsets $offsets)
     if ($errors.Count -gt 0) {
-        throw ("部署日志出现 ERROR：`n" + (($errors | Select-Object -First 5) -join "`n"))
+        throw ("部署日志出现错误：`n" + (($errors | Select-Object -First 5) -join "`n"))
     }
+}
+
+function Test-WeaselRestarted {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][int[]]$BeforeIds,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Processes,
+        [Parameter(Mandatory)][datetime]$Since
+    )
+    foreach ($p in $Processes) {
+        if ($BeforeIds -notcontains [int]$p.Id) { return $true }
+        $startTime = $null
+        try { $startTime = $p.StartTime } catch { continue }
+        if ($startTime -gt $Since) { return $true }
+    }
+    return $false
 }
 
 function Restart-Weasel {
     param([Parameter(Mandatory)][string]$WeaselDir)
+    $before = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+    $since = Get-Date
     $stop = Join-Path $WeaselDir 'stop_service.bat'
-    if (Test-Path -LiteralPath $stop) { & $stop | Out-Null }
+    if (Test-Path -LiteralPath $stop) {
+        & $stop | Out-Null
+        for ($i = 0; $i -lt 8; $i++) {
+            $alive = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue |
+                Where-Object { $before -contains [int]$_.Id })
+            if ($alive.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+        }
+    } else {
+        Write-Warning '找不到 stop_service.bat，无法停止现有 WeaselServer，将尝试直接启动'
+    }
     Start-Sleep -Milliseconds 500
     $start = Join-Path $WeaselDir 'start_service.bat'
     if (-not (Test-Path -LiteralPath $start)) { throw "找不到 $start" }
     Start-Process -FilePath $start -WorkingDirectory $WeaselDir -WindowStyle Hidden | Out-Null
     for ($i = 0; $i -lt 20; $i++) {
         Start-Sleep -Milliseconds 250
-        if (Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue) { return }
+        $procs = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue)
+        if (Test-WeaselRestarted -BeforeIds $before -Processes $procs -Since $since) { return }
     }
-    throw 'WeaselServer.exe 未能在 5 秒内启动'
+    throw 'WeaselServer.exe 未能在 5 秒内重启'
 }
