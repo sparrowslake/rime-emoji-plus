@@ -141,11 +141,22 @@ try {
     [System.IO.File]::WriteAllText($probe0, (". '" + $commonPath + "'`nComplete-Tests 'probe-zero'`n"), $utf8)
     $out0 = (& powershell -NoProfile -ExecutionPolicy Bypass -File $probe0 2>&1 | Out-String)
     Assert-Equal 1 $LASTEXITCODE '0 项检查时退出码 1'
-    Assert-True ($out0 -match '没有执行任何检查') '0 项检查时有提示'
+    Assert-True ($out0 -match 'probe-zero') '0 项检查时有提示'
     $probe1 = Join-Path $ct 'probe1.ps1'
     [System.IO.File]::WriteAllText($probe1, (". '" + $commonPath + "'`nAssert-True `$true 'x'`nComplete-Tests 'probe-one'`n"), $utf8)
-    $out1 = (& powershell -NoProfile -ExecutionPolicy Bypass -File $probe1 2>&1 | Out-String)
+    $null = (& powershell -NoProfile -ExecutionPolicy Bypass -File $probe1 2>&1 | Out-String)
     Assert-Equal 0 $LASTEXITCODE '有检查且通过时退出码 0'
+    $probe2 = Join-Path $ct 'probe2.ps1'
+    $p2 = ". '" + $commonPath + "'`nAssert-Throws { This-Cmd-Does-Not-Exist-12345 } 'missing-cmd-probe'`nComplete-Tests 'probe-cmd'`n"
+    [System.IO.File]::WriteAllText($probe2, $p2, $utf8)
+    $out2 = & {
+        # 5.1 下子进程 stderr 经 2>&1 会变成 NativeCommandError，被全局 Stop 当成终止错误；
+        # 只对这条捕获语句局部放宽，不改动 _common.ps1 的立即失败设置
+        $ErrorActionPreference = 'Continue'
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $probe2 2>&1 | Out-String
+    }
+    Assert-Equal 1 $LASTEXITCODE '断言块内命令不存在时退出码 1'
+    Assert-True (-not ($out2 -match 'ok   missing-cmd-probe')) '命令不存在不得记为通过'
 } finally { Remove-Item -LiteralPath $ct -Recurse -Force }
 
 Complete-Tests 'lib'

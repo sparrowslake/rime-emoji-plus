@@ -1,4 +1,6 @@
-﻿$script:Checks = 0
+﻿# 未处理错误立即终止测试脚本，避免部分检查甚至 0 项检查仍显示全绿
+$ErrorActionPreference = 'Stop'
+$script:Checks = 0
 $script:Failures = 0
 
 function Assert-True {
@@ -37,6 +39,7 @@ function Assert-Throws {
         $script:Failures++
         Write-Host "  FAIL $Message（没有抛出异常）" -ForegroundColor Red
     } catch {
+        if ($_.Exception -is [System.Management.Automation.CommandNotFoundException]) { throw }
         Write-Host "  ok   $Message"
     }
 }

@@ -337,7 +337,7 @@ function Read-AppendedText {
     )
     $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
     try {
-        if ($Offset -gt $fs.Length) { $Offset = $fs.Length }
+        if ($Offset -gt $fs.Length) { $Offset = 0 }
         [void]$fs.Seek($Offset, [System.IO.SeekOrigin]::Begin)
         $reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
         return $reader.ReadToEnd()
