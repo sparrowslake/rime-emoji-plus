@@ -1,0 +1,89 @@
+# Rime schema
+# encoding: utf-8
+#
+# rime-emoji-plus
+# 朙月拼音（简化字）+ emoji 候选 + 英文混输 + 符号短语
+#
+# 本文件是全功能模板：安装器删除未选模块的 `# >>>` 起始标记行到
+# `# <<<` 结束标记行之间的整块内容（含两条标记行）后写入用户目录。
+# 直接原样复制到用户目录也能工作（等于全选）。
+
+__include: luna_pinyin_simp.schema:/
+
+schema:
+  schema_id: luna_pinyin_emoji
+  name: 朙月拼音·Emoji
+  version: "1.0.0"
+  author:
+    - rime-emoji-plus contributors
+  description: |
+    朙月拼音·简化字 + emoji 候选 + 英文混输 + 符号短语
+  dependencies:
+    - stroke
+    # >>> module: english
+    - easy_en
+    # <<< module: english
+
+switches:
+  - { name: ascii_mode, reset: 0, states: [ 中文, 西文 ] }
+  - { name: full_shape, states: [ 半角, 全角 ] }
+  # >>> module: emoji
+  - { name: emoji_suggestion, reset: 1, states: [ "🈚︎", "🈶️" ] }
+  # <<< module: emoji
+  - { name: zh_simp, reset: 1, states: [ 漢字, 汉字 ] }
+  - { name: ascii_punct, states: [ 。，, ．， ] }
+
+engine:
+  filters:
+    # >>> module: emoji
+    - simplifier@emoji_suggestion
+    # <<< module: emoji
+    - simplifier
+    # >>> module: emoji
+    - lua_filter@*emoji_rank
+    # <<< module: emoji
+    # >>> module: english
+    - lua_filter@*en_rank
+    # <<< module: english
+    - uniquifier
+  translators:
+    - punct_translator
+    - table_translator@custom_phrase
+    - reverse_lookup_translator
+    - script_translator
+    # >>> module: english
+    - table_translator@english
+    # <<< module: english
+    # >>> module: symbols
+    - table_translator@symbols
+    # <<< module: symbols
+
+# >>> module: emoji
+emoji_suggestion:
+  opencc_config: emoji.json
+  option_name: emoji_suggestion
+  tips: none
+  inherit_comment: false
+# <<< module: emoji
+
+# >>> module: english
+english:
+  dictionary: easy_en
+  enable_completion: false
+  enable_sentence: false
+  enable_user_dict: false
+# <<< module: english
+
+# >>> module: symbols
+symbols:
+  dictionary: symbols
+  enable_completion: false
+  enable_sentence: false
+  enable_user_dict: false
+  initial_quality: 1
+# <<< module: symbols
+
+# >>> module: page_size
+menu:
+  page_size: 6
+# <<< module: page_size
