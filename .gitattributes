@@ -1,0 +1,2 @@
+# Rime 配置与脚本一律用 LF，避免 CRLF 混入 YAML/Lua
+* text=auto eol=lf
