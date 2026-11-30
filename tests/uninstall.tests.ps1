@@ -35,6 +35,27 @@ try {
     Assert-True (-not (Test-Path (Join-Path $userDir 'rime-emoji-plus.manifest'))) '删除 manifest'
     Assert-True (@(Get-ChildItem $userDir -Directory -Filter 'backup-*').Count -ge 1) '保留备份目录'
 
+    Write-Host '== 往返：重复安装/升级后卸载，恢复最早的原始文件 =='
+    $userDirRe = Join-Path $tmpRoot 'u-reinstall'
+    New-Item -ItemType Directory -Path (Join-Path $userDirRe 'lua') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $userDirRe 'lua/emoji_rank.lua'), 'USER-ORIGINAL', $utf8)
+    Invoke-RimeEmojiPlusInstall -Modules @('emoji') -RimeUserDir $userDirRe -SkipDeploy -Quiet | Out-Null
+    # 模拟第二次重装/升级：此时用户目录中已是第一次安装后的文件，会再生成一份新的 backup-*
+    Invoke-RimeEmojiPlusInstall -Modules @('emoji', 'symbols') -RimeUserDir $userDirRe -SkipDeploy -Quiet | Out-Null
+    Assert-True (@(Get-ChildItem $userDirRe -Directory -Filter 'backup-*').Count -ge 2) '两次安装产生多个备份目录'
+    Invoke-RimeEmojiPlusUninstall -RimeUserDir $userDirRe -SkipDeploy -Force
+    Assert-Equal 'USER-ORIGINAL' (Read-TextFileUtf8 -Path (Join-Path $userDirRe 'lua/emoji_rank.lua')) '重复安装后卸载仍恢复最早的原始文件'
+
+    Write-Host '== 往返：多方案安装后全部清理干净 =='
+    $userDirMulti = Join-Path $tmpRoot 'u-multi'
+    New-Item -ItemType Directory -Path $userDirMulti | Out-Null
+    Invoke-RimeEmojiPlusInstall -Modules @('emoji', 'symbols') -BaseSchemas @('luna_pinyin_simp', 'luna_pinyin_fluency', 'terra_pinyin') -RimeUserDir $userDirMulti -SkipDeploy -Quiet | Out-Null
+    Invoke-RimeEmojiPlusUninstall -RimeUserDir $userDirMulti -SkipDeploy -Force
+    Assert-True (-not (Test-Path (Join-Path $userDirMulti 'luna_pinyin_emoji.schema.yaml'))) '删除简化字增强方案'
+    Assert-True (-not (Test-Path (Join-Path $userDirMulti 'luna_pinyin_fluency_emoji.schema.yaml'))) '删除语句流增强方案'
+    Assert-True (-not (Test-Path (Join-Path $userDirMulti 'terra_pinyin_emoji.schema.yaml'))) '删除地球拼音增强方案'
+    Assert-Equal 0 @(Get-ChildItem $userDirMulti -Force).Count '多方案目录卸载后完全清空'
+
     Write-Host '== 往返：全新目录（自动新建的 default.custom.yaml 应被删除） =='
     $userDir2 = Join-Path $tmpRoot 'u2'
     New-Item -ItemType Directory -Path $userDir2 | Out-Null
@@ -47,12 +68,18 @@ try {
     $userDir3 = Join-Path $tmpRoot 'u3'
     New-Item -ItemType Directory -Path $userDir3 | Out-Null
     Invoke-RimeEmojiPlusInstall -Modules @('emoji') -RimeUserDir $userDir3 -SkipDeploy -Quiet | Out-Null
+    $thirdPartySchema = Join-Path $userDir3 'foo_emoji.schema.yaml'
+    [System.IO.File]::WriteAllText($thirdPartySchema, "# third party schema`nschema:`n  schema_id: foo_emoji`n", $utf8)
+    $d3 = Read-TextFileUtf8 -Path (Join-Path $userDir3 'default.custom.yaml')
+    Write-TextFileNoBom -Path (Join-Path $userDir3 'default.custom.yaml') -Text (Update-SchemaListText -Text $d3 -SchemaId 'foo_emoji')
     Remove-Item -LiteralPath (Join-Path $userDir3 'rime-emoji-plus.manifest') -Force
     Invoke-RimeEmojiPlusUninstall -RimeUserDir $userDir3 -SkipDeploy -Force
     Assert-True (-not (Test-Path (Join-Path $userDir3 'luna_pinyin_emoji.schema.yaml'))) '无 manifest 也删除已知文件'
     Assert-True (-not (Test-Path (Join-Path $userDir3 'opencc'))) '无 manifest 也清理 opencc 目录'
+    Assert-True (Test-Path -LiteralPath $thirdPartySchema) '无 manifest 不误删第三方 foo_emoji.schema.yaml'
     $newDefault = Read-TextFileUtf8 -Path (Join-Path $userDir3 'default.custom.yaml')
-    Assert-True (-not $newDefault.Contains('luna_pinyin_emoji')) '无 manifest 时仍从 schema_list 移除条目'
+    Assert-True (-not $newDefault.Contains('luna_pinyin_emoji')) '无 manifest 时仍从 schema_list 移除本项目条目'
+    Assert-True ($newDefault.Contains('foo_emoji')) '无 manifest 时保留第三方 foo_emoji 条目'
 
     Write-Host '== manifest 路径越界防护 =='
     $userDir4 = Join-Path $tmpRoot 'u4'

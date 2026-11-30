@@ -11,6 +11,7 @@ foreach ($needle in @('install.bat', 'uninstall.bat', 'luna_pinyin_emoji', 'MIT'
 }
 
 $changelog = Read-TextFileUtf8 -Path (Join-Path $repo 'CHANGELOG.md')
+Assert-True ($changelog -match '(?m)^## 1\.1\.0') 'CHANGELOG 含 1.1.0'
 Assert-True ($changelog -match '(?m)^## 1\.0\.1') 'CHANGELOG 含 1.0.1'
 Assert-True ($changelog -match '(?m)^## 1\.0\.0') 'CHANGELOG 含 1.0.0'
 

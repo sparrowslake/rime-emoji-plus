@@ -57,7 +57,17 @@ try {
     New-Item -ItemType Directory -Path $userDir2 | Out-Null
     $r2 = Invoke-RimeEmojiPlusInstall -Modules @('emoji') -RimeUserDir $userDir2 -SkipDeploy -Quiet
     Assert-Equal $null $r2.BackupDir '全新目录不创建备份'
-    Assert-Equal "patch:`n  schema_list:`n    - {schema: luna_pinyin_emoji}`n" (Read-TextFileUtf8 -Path (Join-Path $userDir2 'default.custom.yaml')) '新建最小 default.custom.yaml'
+    Assert-Equal "patch:`n  schema_list/+:`n    - {schema: luna_pinyin_emoji}`n" (Read-TextFileUtf8 -Path (Join-Path $userDir2 'default.custom.yaml')) '新建最小 default.custom.yaml（schema_list/+）'
+
+    Write-Host '== 多输入模式安装 =='
+    $multiDir = Join-Path $tmpRoot 'user-multi'
+    New-Item -ItemType Directory -Path $multiDir | Out-Null
+    $rm = Invoke-RimeEmojiPlusInstall -Modules @('emoji', 'symbols') -BaseSchemas @('luna_pinyin_simp', 'terra_pinyin') -RimeUserDir $multiDir -SkipDeploy -Quiet
+    Assert-Equal 2 $rm.SchemaIds.Count '生成 2 个方案'
+    Assert-True (Test-Path (Join-Path $multiDir 'luna_pinyin_emoji.schema.yaml')) '生成简化字增强方案'
+    Assert-True (Test-Path (Join-Path $multiDir 'terra_pinyin_emoji.schema.yaml')) '生成地球拼音增强方案'
+    $multiDef = Read-TextFileUtf8 -Path (Join-Path $multiDir 'default.custom.yaml')
+    Assert-True ($multiDef.Contains('luna_pinyin_emoji') -and $multiDef.Contains('terra_pinyin_emoji')) 'default.custom.yaml 同时注册两个方案'
 
     Write-Host '== 参数校验 =='
     Assert-Throws { Invoke-RimeEmojiPlusInstall -RimeUserDir $userDir2 -SkipDeploy -Quiet } '静默模式缺 -Modules 报错'

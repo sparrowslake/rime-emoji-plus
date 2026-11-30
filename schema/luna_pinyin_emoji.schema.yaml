@@ -2,64 +2,44 @@
 # encoding: utf-8
 #
 # rime-emoji-plus
-# 朙月拼音（简化字）+ emoji 候选 + 英文混输 + 符号短语
+# 原生拼音增强方案模板：emoji 候选 + 英文混输 + 符号短语
 #
 # 本文件是全功能模板：安装器删除未选模块的 `# >>>` 起始标记行到
-# `# <<<` 结束标记行之间的整块内容（含两条标记行）后写入用户目录。
-# 直接原样复制到用户目录也能工作（等于全选）。
+# `# <<<` 结束标记行之间的整块内容（含两条标记行），并按所选上游方案
+# 替换 __include / schema_id / name 后写入用户目录。
+# 直接原样复制到用户目录也能工作（等于基于朙月拼音·简化字全选）。
 
 __include: luna_pinyin_simp.schema:/
 
 schema:
   schema_id: luna_pinyin_emoji
   name: 朙月拼音·Emoji
-  version: "1.0.1"
+  version: "1.1.0"
   author:
     - rime-emoji-plus contributors
   description: |
-    朙月拼音·简化字 + emoji 候选 + 英文混输 + 符号短语
-  dependencies:
-    - stroke
-    # >>> module: english
-    - easy_en
-    # <<< module: english
-    # >>> module: symbols
-    - symbols
-    # <<< module: symbols
+    原生拼音增强方案：emoji 候选 + 英文混输 + 符号短语
 
-switches:
-  - { name: ascii_mode, reset: 0, states: [ 中文, 西文 ] }
-  - { name: full_shape, states: [ 半角, 全角 ] }
+__patch:
   # >>> module: emoji
-  - { name: emoji_suggestion, reset: 1, states: [ "🈚︎", "🈶️" ] }
+  - switches/+:
+      - { name: emoji_suggestion, reset: 1, states: [ "🈚︎", "🈶️" ] }
+  - engine/filters/@before 0: simplifier@emoji_suggestion
+  - engine/filters/@before last: lua_filter@*emoji_rank
   # <<< module: emoji
-  - { name: zh_simp, reset: 1, states: [ 漢字, 汉字 ] }
-  - { name: ascii_punct, states: [ 。，, ．， ] }
-
-engine:
-  filters:
-    # >>> module: emoji
-    - simplifier@emoji_suggestion
-    # <<< module: emoji
-    - simplifier
-    # >>> module: emoji
-    - lua_filter@*emoji_rank
-    # <<< module: emoji
-    # >>> module: english
-    - lua_filter@*en_rank
-    # <<< module: english
-    - uniquifier
-  translators:
-    - punct_translator
-    - table_translator@custom_phrase
-    - reverse_lookup_translator
-    - script_translator
-    # >>> module: english
-    - table_translator@english
-    # <<< module: english
-    # >>> module: symbols
-    - table_translator@symbols
-    # <<< module: symbols
+  # >>> module: english
+  - schema/dependencies/+:
+      - easy_en
+  - engine/filters/@before last: lua_filter@*en_rank
+  - engine/translators/+:
+      - table_translator@english
+  # <<< module: english
+  # >>> module: symbols
+  - schema/dependencies/+:
+      - symbols
+  - engine/translators/+:
+      - table_translator@symbols
+  # <<< module: symbols
 
 # >>> module: emoji
 emoji_suggestion:

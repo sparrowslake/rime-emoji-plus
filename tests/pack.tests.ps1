@@ -56,7 +56,11 @@ try {
     New-Item -ItemType Directory -Path $outDir2 -Force | Out-Null
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'pack.ps1') -OutDir $outDir2
     Assert-Equal 0 $LASTEXITCODE 'pack.ps1（不带 -Version）退出码 0'
-    Assert-True (Test-Path -LiteralPath (Join-Path $outDir2 'rime-emoji-plus-v1.0.1.zip')) '从 schema 模板读取版本号 1.0.1'
+    $templateText = [System.IO.File]::ReadAllText((Join-Path $repo 'schema/luna_pinyin_emoji.schema.yaml'), [System.Text.Encoding]::UTF8)
+    $versionMatch = [regex]::Match($templateText, '(?m)^\s*version:\s*"([^"]+)"')
+    Assert-True $versionMatch.Success 'schema 模板含版本号'
+    $templateVersion = $versionMatch.Groups[1].Value
+    Assert-True (Test-Path -LiteralPath (Join-Path $outDir2 "rime-emoji-plus-v$templateVersion.zip")) "从 schema 模板读取版本号 $templateVersion"
 } finally {
     Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
 }

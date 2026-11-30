@@ -1,6 +1,7 @@
 ﻿#Requires -Version 5.1
 param(
     [string[]]$Modules,
+    [string[]]$BaseSchemas,
     [string]$RimeUserDir,
     [string]$WeaselDir,
     [switch]$SkipDeploy,
@@ -13,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 try {
     $invoke = @{ RimeUserDir = $RimeUserDir; WeaselDir = $WeaselDir }
     if ($PSBoundParameters.ContainsKey('Modules')) { $invoke['Modules'] = $Modules }
+    if ($PSBoundParameters.ContainsKey('BaseSchemas')) { $invoke['BaseSchemas'] = $BaseSchemas }
     if ($SkipDeploy) { $invoke['SkipDeploy'] = $true }
     if ($Quiet) { $invoke['Quiet'] = $true }
     $result = Invoke-RimeEmojiPlusInstall @invoke

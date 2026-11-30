@@ -34,10 +34,13 @@ Assert-True ($entries.Count -ge 200000) "easy_en 词条数 $($entries.Count) ≥
 Assert-True (@($dictLines | Where-Object { $_ -match '^\S+\t\S+\t(?!0$)\S+$' }).Count -eq 0) 'easy_en 所有词条权重均为 0'
 
 $symText = [System.IO.File]::ReadAllText((Join-Path $repo 'data/symbols.dict.yaml'), [System.Text.Encoding]::UTF8)
-$symEntries = @($symText -split "`n" | Where-Object { $_ -match '^[^\t#]+\t[a-z]+\t\d+$' })
-Assert-Equal 14 $symEntries.Count 'symbols.dict.yaml 恰好 14 个词条'
+$symEntries = @($symText -split "`r?`n" | Where-Object { $_ -match '^[^\t#]+\t[a-z]+\t\d+$' })
+Assert-Equal 31 $symEntries.Count 'symbols.dict.yaml 恰好 31 个词条'
 Assert-True ($symText.Contains("α`talpha`t100")) 'symbols 含 α alpha'
 Assert-True ($symText.Contains("℃`tdegc`t100")) 'symbols 含 ℃ degc'
+Assert-True ($symText.Contains("≠`tneq`t100")) 'symbols 含 ≠ neq'
+Assert-True ($symText.Contains("✓`tcheckmark`t100")) 'symbols 含 ✓ checkmark'
+Assert-True ($symText.Contains("✗`txmark`t100")) 'symbols 含 ✗ xmark'
 
 $blob = [System.IO.File]::ReadAllText((Join-Path $repo 'data/english_words.lua'), [System.Text.Encoding]::UTF8)
 Assert-True ($blob.StartsWith("return [[`n")) 'english_words.lua 以 return [[ 开头'

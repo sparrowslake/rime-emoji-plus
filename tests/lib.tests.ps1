@@ -21,11 +21,12 @@ try {
     Assert-Equal $crlf (Update-SchemaListText -Text $added -SchemaId 'luna_pinyin_emoji' -Remove) '删除后与原文逐字节一致'
     Assert-Equal $crlf (Update-SchemaListText -Text $crlf -SchemaId 'luna_pinyin_emoji' -Remove) '删除不存在的条目返回原文'
 
-    Assert-Equal "patch:`n  schema_list:`n    - {schema: luna_pinyin_emoji}`n" (Update-SchemaListText -Text '' -SchemaId 'luna_pinyin_emoji') '空文件生成最小 patch'
+    Assert-Equal "patch:`n  schema_list/+:`n    - {schema: luna_pinyin_emoji}`n" (Update-SchemaListText -Text '' -SchemaId 'luna_pinyin_emoji') '空文件生成最小追加 patch（schema_list/+）'
 
     $noList = "patch:`n  `"menu/page_size`": 6`n"
-    $expectNoList = "patch:`n  schema_list:`n    - {schema: luna_pinyin_emoji}`n  `"menu/page_size`": 6`n"
-    Assert-Equal $expectNoList (Update-SchemaListText -Text $noList -SchemaId 'luna_pinyin_emoji') 'patch 下无 schema_list 时新建'
+    $expectNoList = "patch:`n  schema_list/+:`n    - {schema: luna_pinyin_emoji}`n  `"menu/page_size`": 6`n"
+    Assert-Equal $expectNoList (Update-SchemaListText -Text $noList -SchemaId 'luna_pinyin_emoji') 'patch 下无 schema_list 时新建 schema_list/+'
+    Assert-Equal $noList (Update-SchemaListText -Text $expectNoList -SchemaId 'luna_pinyin_emoji' -Remove) '删除 schema_list/+ 中唯一条目后还原原文'
 
     $sameIndent = "patch:`n  schema_list:`n  - {schema: luna_pinyin}`n"
     $expectSame = "patch:`n  schema_list:`n  - {schema: luna_pinyin}`n  - {schema: luna_pinyin_emoji}`n"
@@ -33,17 +34,25 @@ try {
     Assert-Equal $sameIndent (Update-SchemaListText -Text $expectSame -SchemaId 'luna_pinyin_emoji' -Remove) '同级序列缩进样式：删除还原'
 
     $patchFour = "patch:`n    `"menu/page_size`": 6`n"
-    $expectFour = "patch:`n    schema_list:`n      - {schema: luna_pinyin_emoji}`n    `"menu/page_size`": 6`n"
-    Assert-Equal $expectFour (Update-SchemaListText -Text $patchFour -SchemaId 'luna_pinyin_emoji') 'patch 子项 4 空格缩进：新建 schema_list 使用同级缩进'
+    $expectFour = "patch:`n    schema_list/+:`n      - {schema: luna_pinyin_emoji}`n    `"menu/page_size`": 6`n"
+    Assert-Equal $expectFour (Update-SchemaListText -Text $patchFour -SchemaId 'luna_pinyin_emoji') 'patch 子项 4 空格缩进：新建 schema_list/+ 使用同级缩进'
 
     $noPatch = "# 注释`n"
-    $expectNoPatch = "# 注释`n`npatch:`n  schema_list:`n    - {schema: luna_pinyin_emoji}`n"
-    Assert-Equal $expectNoPatch (Update-SchemaListText -Text $noPatch -SchemaId 'luna_pinyin_emoji') '无 patch 时追加'
+    $expectNoPatch = "# 注释`n`npatch:`n  schema_list/+:`n    - {schema: luna_pinyin_emoji}`n"
+    Assert-Equal $expectNoPatch (Update-SchemaListText -Text $noPatch -SchemaId 'luna_pinyin_emoji') '无 patch 时追加 schema_list/+'
+
+    $existingPlus = "patch:`n  schema_list/+:`n    - {schema: other}`n"
+    $expectPlus = "patch:`n  schema_list/+:`n    - {schema: other}`n    - {schema: luna_pinyin_emoji}`n"
+    Assert-Equal $expectPlus (Update-SchemaListText -Text $existingPlus -SchemaId 'luna_pinyin_emoji') '已有 schema_list/+ 时追加到末尾'
+    Assert-Equal $existingPlus (Update-SchemaListText -Text $expectPlus -SchemaId 'luna_pinyin_emoji' -Remove) '已有 schema_list/+ 删除时保留其他条目'
 
     Assert-Throws { Update-SchemaListText -Text "patch:`n  schema_list: []`n" -SchemaId 'x' } 'schema_list 为流式写法时报错'
+    Assert-Throws { Update-SchemaListText -Text "patch:`n  schema_list/+: []`n" -SchemaId 'x' } 'schema_list/+ 为流式写法时报错'
 
     Write-Host '== Test-EmptyPatchSkeleton =='
     Assert-True (Test-EmptyPatchSkeleton -Text "patch:`n  schema_list:`n") '只剩骨架判定为真'
+    Assert-True (Test-EmptyPatchSkeleton -Text "patch:`n  schema_list/+:`n") '只剩 schema_list/+ 骨架判定为真'
+    Assert-True (Test-EmptyPatchSkeleton -Text "patch:`n") '只剩 patch 骨架判定为真'
     Assert-True (-not (Test-EmptyPatchSkeleton -Text "patch:`n  schema_list:`n    - {schema: x}`n")) '还有条目判定为假'
 
     Write-Host '== 模块清单 =='
@@ -56,6 +65,30 @@ try {
     $enTargets = @(Get-PlannedTargets -Modules @('english'))
     Assert-True ($enTargets -contains 'lua/english_words.lua') 'english 把词表装到 lua/'
     Assert-Throws { Get-PlannedTargets -Modules @('bogus') } '未知模块报错'
+
+    Write-Host '== 多方案探测与模板生成 =='
+    $scanDir = Join-Path $tmpRoot 'scan'
+    New-Item -ItemType Directory -Path $scanDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $scanDir 'double_pinyin_flypy.schema.yaml'), "schema:`n  schema_id: double_pinyin_flypy`n  name: 小鹤双拼`n", (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText((Join-Path $scanDir 'luna_pinyin_simp.schema.yaml'), "schema:`n  schema_id: luna_pinyin_simp`n  name: 朙月拼音·简化字`n", (New-Object System.Text.UTF8Encoding($false)))
+    $avail = @(Get-AvailableBaseSchemas -RimeUserDir $scanDir)
+    Assert-True ((@($avail | ForEach-Object { $_.BaseId })) -contains 'luna_pinyin_simp') '探测到内置简化字方案'
+    $flypy = @($avail | Where-Object { $_.BaseId -eq 'double_pinyin_flypy' })
+    Assert-Equal 1 $flypy.Count '自动探测到用户目录的双拼方案'
+    Assert-Equal 'double_pinyin_flypy_emoji' $flypy[0].TargetId '双拼目标 schema_id'
+    Assert-Equal '小鹤双拼·Emoji' $flypy[0].TargetName '双拼目标名称'
+    $trad = Resolve-BaseSchemaInfo -BaseSchemaId 'luna_pinyin'
+    Assert-Equal 'luna_pinyin_trad_emoji' $trad.TargetId '繁体方案 ID 避开与简化字冲突'
+    $emptyWeasel = Join-Path $tmpRoot 'empty-weasel'
+    New-Item -ItemType Directory -Path (Join-Path $emptyWeasel 'data') -Force | Out-Null
+    Assert-Throws { Resolve-BaseSchemaInfo -BaseSchemaId 'terra_pinyin' -WeaselDir $emptyWeasel -RimeUserDir $scanDir -RequireExists } '显式校验时缺失内置方案必须报错'
+    $foundSimp = Resolve-BaseSchemaInfo -BaseSchemaId 'luna_pinyin_simp' -WeaselDir $emptyWeasel -RimeUserDir $scanDir -RequireExists
+    Assert-Equal 'luna_pinyin_emoji' $foundSimp.TargetId '显式校验时存在于用户目录的内置方案通过'
+    $flypyText = New-SchemaContent -TemplatePath (Join-Path $repo 'schema/luna_pinyin_emoji.schema.yaml') `
+        -Modules @('emoji') -BaseSchemaId 'double_pinyin_flypy' -TargetSchemaId 'double_pinyin_flypy_emoji' -TargetSchemaName '小鹤双拼·Emoji'
+    Assert-True ($flypyText -match '(?m)^__include: double_pinyin_flypy\.schema:/$') '模板替换 __include'
+    Assert-True ($flypyText -match '(?m)^  schema_id: double_pinyin_flypy_emoji$') '模板替换 schema_id'
+    Assert-True ($flypyText -match '(?m)^  name: 小鹤双拼·Emoji$') '模板替换 name'
 
     Write-Host '== 默认模块选择 =='
     Assert-Equal 3 $script:DefaultModules.Count '默认选 3 个模块'
@@ -83,8 +116,11 @@ try {
     Assert-Equal $true $m2['lua/emoji_rank.lua'] '合并时保留最早的“已存在”标记'
     Assert-Equal $false $m2['symbols.dict.yaml'] '合并时新增条目'
 
-    Assert-Equal $backupDir (Restore-FromBackup -RimeUserDir $userDir -RelativePath 'lua/emoji_rank.lua') '恢复命中最新备份'
-    Assert-Equal 'OLD' (Read-TextFileUtf8 -Path (Join-Path $userDir 'lua/emoji_rank.lua')) '恢复后内容为备份内容'
+    $backupDir2 = New-BackupDir -RimeUserDir $userDir
+    [System.IO.File]::WriteAllText((Join-Path $userDir 'lua/emoji_rank.lua'), 'NEW-INSTALLED', (New-Object System.Text.UTF8Encoding($false)))
+    Backup-RimeFiles -RimeUserDir $userDir -RelativePaths @('lua/emoji_rank.lua') -BackupDir $backupDir2
+    Assert-Equal $backupDir (Restore-FromBackup -RimeUserDir $userDir -RelativePath 'lua/emoji_rank.lua') '恢复优先命中最早备份'
+    Assert-Equal 'OLD' (Read-TextFileUtf8 -Path (Join-Path $userDir 'lua/emoji_rank.lua')) '恢复后内容为最早的原始备份内容'
     Assert-Equal $null (Restore-FromBackup -RimeUserDir $userDir -RelativePath 'nope.txt') '无备份返回 null'
 
     Write-Host '== 部署日志扫描 =='

@@ -77,17 +77,24 @@ function M.func(input, env)
   local rank, top_len, seen = 0, 0, {}
   for cand in input:iter() do
     local text = cand.text or ""
-    if not is_emoji(text) then
-      if seen[text] == nil then
+    local is_simplified = (cand.type == "simplified")
+    local root = is_simplified and root_text(cand) or text
+    -- 仅过滤由 simplifier@emoji_suggestion 生成的 emoji 影子候选：
+    -- 直接来自 symbols 等词表的符号（如 ✓/✗/★，落在 U+2600..U+27BF）不是 simplified 派生候选，不误杀。
+    local is_emoji_shadow = is_simplified and (root ~= text) and is_emoji(text)
+    if not is_emoji_shadow then
+      local r = seen[text] or seen[root]
+      if r == nil then
         rank = rank + 1
-        seen[text] = rank
+        r = rank
         if rank == 1 then
           top_len = char_count(text)
         end
       end
+      seen[text] = r
+      seen[root] = r
       yield(cand)
     else
-      local root = root_text(cand)
       local r = seen[root]
       if r == nil then
         rank = rank + 1
