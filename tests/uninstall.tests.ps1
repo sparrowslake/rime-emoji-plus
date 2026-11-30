@@ -64,6 +64,31 @@ try {
     Invoke-RimeEmojiPlusUninstall -RimeUserDir $userDir4 -SkipDeploy -Force
     Assert-True (Test-Path -LiteralPath $escapeTarget) '清单越界条目不得删除外部文件'
     Assert-Equal 'KEEP' (Read-TextFileUtf8 -Path $escapeTarget) '外部文件内容不变'
+    $weaselGuard = "patch:`n  `"style/color_scheme`": dark`n"
+    [System.IO.File]::WriteAllText((Join-Path $userDir4 'weasel.custom.yaml'), $weaselGuard, $utf8)
+    $evilManifest2 = "# rime-emoji-plus manifest v1`nweasel.custom.yaml`t0`n"
+    [System.IO.File]::WriteAllText((Join-Path $userDir4 'rime-emoji-plus.manifest'), $evilManifest2, $utf8)
+    Invoke-RimeEmojiPlusUninstall -RimeUserDir $userDir4 -SkipDeploy -Force
+    Assert-True (Test-Path -LiteralPath (Join-Path $userDir4 'weasel.custom.yaml')) '清单中受保护文件不得删除'
+    Assert-Equal $weaselGuard (Read-TextFileUtf8 -Path (Join-Path $userDir4 'weasel.custom.yaml')) '受保护文件内容不变'
+
+    Write-Host '== 缺失备份时失败退出且保留 manifest =='
+    $userDir5 = Join-Path $tmpRoot 'u5'
+    New-Item -ItemType Directory -Path (Join-Path $userDir5 'lua') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $userDir5 'lua/emoji_rank.lua'), 'INSTALLED-CONTENT', $utf8)
+    $brokenManifest = "# rime-emoji-plus manifest v1`nlua/emoji_rank.lua`t1`n"
+    [System.IO.File]::WriteAllText((Join-Path $userDir5 'rime-emoji-plus.manifest'), $brokenManifest, $utf8)
+    Assert-Throws { Invoke-RimeEmojiPlusUninstall -RimeUserDir $userDir5 -SkipDeploy -Force } '缺失备份时报错'
+    Assert-Equal 'INSTALLED-CONTENT' (Read-TextFileUtf8 -Path (Join-Path $userDir5 'lua/emoji_rank.lua')) '缺失备份时保留当前文件'
+    Assert-True (Test-Path -LiteralPath (Join-Path $userDir5 'rime-emoji-plus.manifest')) '缺失备份时保留 manifest'
+
+    Write-Host '== CLI 入口退出码 =='
+    $cliDir = Join-Path $tmpRoot 'cli1'
+    New-Item -ItemType Directory -Path $cliDir | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer/uninstall.ps1') -RimeUserDir $cliDir -SkipDeploy -Force
+    Assert-Equal 0 $LASTEXITCODE 'uninstall.ps1 空目录退出码 0'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer/uninstall.ps1') -RimeUserDir (Join-Path $tmpRoot 'no-such-dir') -SkipDeploy -Force
+    Assert-Equal 1 $LASTEXITCODE 'uninstall.ps1 无效目录退出码 1'
 } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

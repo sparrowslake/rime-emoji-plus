@@ -609,6 +609,7 @@ function Invoke-RimeEmojiPlusUninstall {
         'opencc/emoji_word.txt',
         'opencc/emoji_category.txt'
     )
+    $failedRestores = @()
 
     if ($manifest.Count -eq 0) {
         $present = @($knownFiles | Where-Object { Test-Path -LiteralPath (Join-Path $RimeUserDir $_) })
@@ -630,16 +631,26 @@ function Invoke-RimeEmojiPlusUninstall {
                 Write-Host "警告：安装清单包含越界路径，已跳过：$rel" -ForegroundColor Yellow
                 continue
             }
+            if (-not ($knownFiles -contains $rel)) {
+                Write-Host "警告：安装清单包含未知条目，已跳过：$rel" -ForegroundColor Yellow
+                continue
+            }
             $path = Join-Path $RimeUserDir $rel
             if ($manifest[$rel]) {
                 $restored = Restore-FromBackup -RimeUserDir $RimeUserDir -RelativePath $rel
                 if ($restored) { Write-Host "已恢复：$rel（来自 $(Split-Path -Leaf $restored)）" }
-                else { Write-Host "警告：找不到 $rel 的备份，保留当前文件。" -ForegroundColor Yellow }
+                else { $failedRestores += $rel; Write-Host "警告：找不到 $rel 的备份。" -ForegroundColor Yellow }
             } elseif (Test-Path -LiteralPath $path) {
                 Remove-Item -LiteralPath $path -Force
                 Write-Host "已删除：$rel"
             }
         }
+    }
+
+    if ($failedRestores.Count -gt 0) {
+        $availableBackups = @(Get-ChildItem -Path $RimeUserDir -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        $backupHint = if ($availableBackups.Count -gt 0) { $availableBackups -join '、' } else { '无' }
+        throw ("卸载未完成：以下文件安装前已存在，但 backup-* 中找不到备份，无法恢复：`n  " + ($failedRestores -join "`n  ") + "`n这些文件未被删除。可用备份目录：$backupHint`n请手工恢复上述文件后再删除 rime-emoji-plus.manifest，或把原文件放入任一 backup-* 目录的对应路径后重新运行卸载。")
     }
 
     $defaultPath = Join-Path $RimeUserDir 'default.custom.yaml'
@@ -672,5 +683,10 @@ function Invoke-RimeEmojiPlusUninstall {
         Invoke-WeaselDeploy -WeaselDir $WeaselDir
         Restart-Weasel -WeaselDir $WeaselDir
     }
-    Write-Host '卸载完成。backup-* 目录已保留，确认无误后可手工删除。' -ForegroundColor Green
+    $backupDirs = @(Get-ChildItem -Path $RimeUserDir -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue)
+    if ($backupDirs.Count -gt 0) {
+        Write-Host '卸载完成。backup-* 目录已保留，确认无误后可手工删除。' -ForegroundColor Green
+    } else {
+        Write-Host '卸载完成。' -ForegroundColor Green
+    }
 }
