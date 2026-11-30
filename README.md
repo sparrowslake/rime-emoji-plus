@@ -2,7 +2,7 @@
 
 给 Windows 小狼毫（Weasel）的一键增强包：**emoji 候选**、**英文单词混输**、
 **符号短语**，以及 6 个候选的翻页宽度。安装为独立方案
-「朙月拼音·Emoji」（`luna_pinyin_emoji`），不修改你现有的任何方案、
+「朙月拼音·Emoji」（`luna_pinyin_emoji`），不修改现有的方案、
 词库或 `custom_phrase.txt`。
 
 ## 功能
@@ -87,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/smoke.ps1
 
 `tests/smoke.ps1` 会用 `tools/check_schema.py` 在**临时用户目录**里
 调用 `rime.dll` 真实部署并抓候选（需要 Python 3，小狼毫已安装），
-不会碰你的真实配置。
+不碰你的真实配置。
 
 ## 授权
 
