@@ -14,7 +14,7 @@
 
 - 平台仅 Windows 小狼毫；安装器只用 PowerShell 5.1（`powershell.exe`）自带能力，不引第三方模块。
 - 含中文字面量的 `.ps1` 必须是 UTF-8 **带 BOM**（PS 5.1 否则按 ANSI 解码，中文变乱码）；`.bat` 只能含 ASCII；生成给 Rime 的 YAML 必须是 UTF-8 **无 BOM**、LF 换行。
-- 安装器只能写这些路径（相对 Rime 用户目录）：`luna_pinyin_emoji.schema.yaml`、`lua/{emoji_rank,en_rank,english_words}.lua`、`easy_en.dict.yaml`、`easy_en.schema.yaml`、`symbols.dict.yaml`、`opencc/emoji{,_word,_category}.{json,txt}`、`default.custom.yaml`（仅 `schema_list` 一处追加/删除）、`rime-emoji-plus.manifest`、`backup-<yyyyMMdd-HHmmss>/`。
+- 安装器只能写这些路径（相对 Rime 用户目录）：`luna_pinyin_emoji.schema.yaml`、`lua/{emoji_rank,en_rank,english_words}.lua`、`easy_en.dict.yaml`、`easy_en.schema.yaml`、`symbols.dict.yaml`、`symbols.schema.yaml`、`opencc/emoji{,_word,_category}.{json,txt}`、`default.custom.yaml`（仅 `schema_list` 一处追加/删除）、`rime-emoji-plus.manifest`、`backup-<yyyyMMdd-HHmmss>/`。
 - 绝不修改：`weasel.custom.yaml`、`user.yaml`、`custom_phrase.txt`、任何个人词库（`*.userdb`、用户自建 `*.dict.yaml`）、用户其他 schema。
 - schema 约束：`uniquifier` 永远是 `engine/filters` 最后一项；`schema/dependencies` 恒含 `stroke`；emoji 模块的 `simplifier@emoji_suggestion` 必须排在 `simplifier` **之前**（与线上实测配置一致，否则 emoji 词表匹配不到繁体输出）；模块两两独立，共 8 种组合。
 - `menu/page_size` 写在 schema 内**已实测生效**（2026-11-28：临时 user dir 里放一份 `menu: page_size: 7` 的 schema，`rime.dll` 部署后 `RimeGetContext` 返回 `page_size: 7`），不需要改 `default.custom.yaml` 的全局分页。
@@ -33,7 +33,7 @@
 | `installer/uninstall.ps1` / `uninstall.bat` | 卸载 CLI 入口 / 双击入口 |
 | `lua/emoji_rank.lua`、`lua/en_rank.lua` | 与线上版本逐字节一致的过滤器 |
 | `data/easy_en.dict.yaml`、`data/easy_en.schema.yaml`、`data/english_words.lua` | 英文词库与闸门词表 |
-| `data/symbols.dict.yaml` | 符号短语字典（本项目原创） |
+| `data/symbols.dict.yaml`、`data/symbols.schema.yaml` | 符号短语字典与依赖方案（本项目原创） |
 | `data/opencc/*` | emoji 词表（rime-emoji 原样） |
 | `data/licenses/*` | 上游 LGPL LICENSE 原文 |
 | `tools/check_schema.py` | 用 rime.dll 在临时目录部署并抓候选，输出 JSON |

@@ -59,6 +59,7 @@ rime-emoji-plus/
 │  ├─ easy_en.schema.yaml      依赖占位（deploy 需要）
 │  ├─ english_words.lua        1.7 MB，en_rank 闸门词表
 │  ├─ symbols.dict.yaml        α/℃/≈ 等符号短语（Rime 字典格式）
+│  ├─ symbols.schema.yaml      依赖方案（deploy 需要）
 │  ├─ opencc/emoji.json
 │  ├─ opencc/emoji_word.txt
 │  ├─ opencc/emoji_category.txt
@@ -90,6 +91,9 @@ schema:
     # >>> module: english
     - easy_en
     # <<< module: english
+    # >>> module: symbols
+    - symbols
+    # <<< module: symbols
 
 switches:
   - { name: ascii_mode, reset: 0, states: [ 中文, 西文 ] }
@@ -102,9 +106,11 @@ switches:
 
 engine:
   filters:
-    - simplifier
     # >>> module: emoji
     - simplifier@emoji_suggestion
+    # <<< module: emoji
+    - simplifier
+    # >>> module: emoji
     - lua_filter@*emoji_rank
     # <<< module: emoji
     # >>> module: english
@@ -131,7 +137,7 @@ engine:
 | `__include: luna_pinyin_simp.schema:/` | 继承上游字典、分词器、标点、`translator.dictionary=luna_pinyin`、`simplifier.option_name=zh_simp`；上游升级自动跟进 |
 | `switches` 必须整段覆盖 | 覆盖后要抄全 simp 的四个开关（ascii_mode/full_shape/zh_simp/ascii_punct），少一个该开关就消失 |
 | `schema.dependencies` 必须抄全 | 上游有 `stroke`（反查用），覆盖时漏掉会破坏 `` ` `` 反查 |
-| `engine.filters` 整段覆盖 | 基础序列 = `simplifier` → (emoji) → (en_rank) → `uniquifier`；`uniquifier` 永远最后（它会对"菜单已准备的列表"去重，放前面会产生重复中文候选） |
+| `engine.filters` 整段覆盖 | 基础序列 = (emoji) `simplifier@emoji_suggestion` → `simplifier` → (emoji) `lua_filter@*emoji_rank` → (en_rank) → `uniquifier`；`uniquifier` 永远最后（它会对"菜单已准备的列表"去重，放前面会产生重复中文候选） |
 | `engine.translators` 整段覆盖 | 基础四项 + 可选 english / symbols |
 | `menu/page_size: 6` | 优先写在 schema 内；实现时用部署实测确认。若不生效，安装器改 `default.custom.yaml` 的 `menu/page_size` 行（无该行则追加） |
 
@@ -141,7 +147,7 @@ engine:
 |---|---|---|---|
 | `emoji` | `lua/emoji_rank.lua`、`data/opencc/*`（3 个） | filters 增加 `simplifier@emoji_suggestion` + `lua_filter@*emoji_rank`；switches 增加 `emoji_suggestion`；追加 `emoji_suggestion:` 配置块 | 无（不依赖 english） |
 | `english` | `lua/en_rank.lua`、`data/easy_en.dict.yaml`、`data/easy_en.schema.yaml`、`data/english_words.lua` | translators 增加 `table_translator@english`；dependencies 增加 `easy_en`；filters 增加 `lua_filter@*en_rank`；追加 `english:` 配置块 | 无（不依赖 emoji） |
-| `symbols` | `data/symbols.dict.yaml` | translators 增加 `table_translator@symbols`；追加 `symbols:` 配置块 | 无 |
+| `symbols` | `data/symbols.dict.yaml`、`data/symbols.schema.yaml` | translators 增加 `table_translator@symbols`；dependencies 增加 `symbols`；追加 `symbols:` 配置块 | 无（`symbols.schema.yaml` 是随包部署的依赖方案：librime 只编译随已部署 schema 存在的词典） |
 | `page_size` | 无 | 写入 `menu: page_size: 6`（回退方案见 5.2） | 无 |
 
 模块两两独立，共 2³=8 种组合（page_size 是独立布尔，不影响 schema 结构，测试时固定开启）。
