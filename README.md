@@ -4,7 +4,7 @@
 
 采用 Rime 原生的 `__include` + `__patch` 增量继承机制，安装为独立的「xxx·Emoji」方案（默认「朙月拼音·Emoji」`luna_pinyin_emoji`），不修改现有的方案、词库或 `custom_phrase.txt`，不覆盖原有默认方案列表，随时可一键卸载还原。
 
-> **定位说明**：如果你希望获得大而全的词库和丰富的扩展功能，建议直接使用 [雾凇拼音（rime-ice）](https://github.com/iDvel/rime-ice)。本项目面向想留在原生小狼毫、不想折腾 plum 命令行、只希望轻量加上 emoji / 英文混输 / 常用符号的用户。
+> **说明**：如果你希望获得大而全的词库和丰富的扩展功能，建议直接使用 [雾凇拼音（rime-ice）](https://github.com/iDvel/rime-ice)。本项目面向想留在原生小狼毫、只希望轻量加上 emoji / 英文混输 / 常用符号的用户。
 
 ## 功能
 
@@ -103,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/pack.tests.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/smoke.ps1
 ```
 
-`tests/smoke.ps1` 会通过 `tools/check_schema.py` 在**临时用户目录**里调用本机 `rime.dll` 真实部署多种方案组合与多输入模式并抓取候选（需要 Python 3 且本机已安装小狼毫），并在另一个临时目录里实测安装器自身的 PowerShell 维护部署；两者都不会触碰你的真实配置。
+`tests/smoke.ps1` 会通过 `tools/check_schema.py` 在**临时用户目录**里调用本机 `rime.dll` 真实部署多种方案组合与多输入模式并抓取候选（需要 Python 3 且本机已安装小狼毫），并在另一个临时目录里实测安装器自身的 PowerShell 维护部署；两者都不会触动真实配置。
 
 ## 授权
 
