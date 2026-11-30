@@ -75,5 +75,100 @@ function Test-Structural {
     Assert-True (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) '模板无 BOM'
 }
 
+function Get-CandidateTexts {
+    param($Entry)
+    return @($Entry.candidates | ForEach-Object { $_.text })
+}
+
+function Test-HasEmojiGlyph {
+    param([string]$Text)
+    return [regex]::IsMatch($Text, '[\u2600-\u27BF\uD83C-\uDBFF]')
+}
+
+function Test-Deploy {
+    $weasel = Find-WeaselDir
+    if (-not $weasel) { Write-Host '== 沙箱部署：跳过（未找到小狼毫） =='; return }
+    $rimeDll = Join-Path $weasel 'rime.dll'
+    $shared = Join-Path $weasel 'data'
+    if (-not (Test-Path -LiteralPath $rimeDll)) { Write-Host "== 沙箱部署：跳过（缺少 $rimeDll） =="; return }
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command python -ErrorAction SilentlyContinue }
+    if (-not $py) { throw '部署测试需要 Python 3（py 或 python）' }
+    $pyArgs = @()
+    if ($py.Name -eq 'py.exe' -or $py.Name -eq 'py') { $pyArgs = @('-3') }
+
+    $cases = @(
+        @{ Name = 'all'; Modules = @('emoji', 'english', 'symbols', 'page_size'); English = $true; Emoji = $true; Symbols = $true },
+        @{ Name = 'emoji-only'; Modules = @('emoji', 'page_size'); English = $false; Emoji = $true; Symbols = $false }
+    )
+    foreach ($case in $cases) {
+        Write-Host "== 沙箱部署：$($case.Name) =="
+        $tmp = Join-Path $env:TEMP ("rep-deploy-" + $case.Name)
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+        New-Item -ItemType Directory -Path $tmp | Out-Null
+        Invoke-RimeEmojiPlusInstall -Modules $case.Modules -RimeUserDir $tmp -SkipDeploy -Quiet | Out-Null
+
+        $outJson = Join-Path $tmp 'check.json'
+        $pyCli = @('--rime-dll', $rimeDll, '--shared-dir', $shared, '--user-dir', $tmp,
+            '--input', 'kafei', '--input', 'hun', '--input', 'hello', '--input', 'he',
+            '--input', 'zhegeyaowudeyaodaihenzhongyao', '--out', $outJson)
+        if ($case.Symbols) { $pyCli += @('--input', 'alpha') }
+        if ($case.Emoji) { $pyCli += @('--emoji-off-input', 'kafei') }
+        # 原生程序写 stderr 时，EAP=Stop 会把管道中的 stderr 当成终止错误；仅在此处作用域内降为 Continue。
+        $pyExit = & {
+            $ErrorActionPreference = 'Continue'
+            & $py.Source @pyArgs (Join-Path $repo 'tools/check_schema.py') @pyCli
+            return $LASTEXITCODE
+        }
+        Assert-Equal 0 $pyExit "$($case.Name) : check_schema.py 退出码"
+
+        $r = Get-Content -Raw -Encoding UTF8 $outJson | ConvertFrom-Json
+        Assert-True $r.deploy_ok "$($case.Name) : 部署成功"
+        Assert-True $r.schema_selected "$($case.Name) : 选中方案"
+        Assert-Equal 'luna_pinyin_emoji' $r.current_schema "$($case.Name) : 当前方案"
+        Assert-Equal 6 $r.page_size "$($case.Name) : page_size = 6"
+        Assert-Equal 0 @($r.log_errors).Count "$($case.Name) : 部署日志无 ERROR"
+        Assert-True (Test-Path (Join-Path $tmp 'build/luna_pinyin_emoji.schema.yaml')) "$($case.Name) : 生成 build 产物"
+
+        $kafei = Get-CandidateTexts $r.inputs.kafei
+        Assert-True ($kafei.Count -ge 1 -and $kafei[0].Contains('咖啡')) "$($case.Name) : kafei 首选含咖啡"
+        if ($case.Emoji) {
+            Assert-True (@($kafei | Select-Object -First 3 | Where-Object { Test-HasEmojiGlyph $_ }).Count -gt 0) "$($case.Name) : kafei 前 3 个候选有 emoji"
+        } else {
+            Assert-True (-not (Test-HasEmojiGlyph ($kafei -join ''))) "$($case.Name) : 无 emoji 模块时 kafei 不带 emoji"
+        }
+
+        $hun = Get-CandidateTexts $r.inputs.hun
+        Assert-True (-not (Test-HasEmojiGlyph ($hun -join ''))) "$($case.Name) : hun 无 emoji"
+
+        $hello = Get-CandidateTexts $r.inputs.hello
+        if ($case.English) {
+            Assert-Equal 'hello' $hello[0] "$($case.Name) : hello 首选"
+            $he = Get-CandidateTexts $r.inputs.he
+            Assert-True (-not ($he[0] -match '^[A-Za-z]+$')) "$($case.Name) : he 首选不是英文"
+            Assert-Equal 'he' $he[5] "$($case.Name) : he 位于第 6 位"
+        } else {
+            Assert-True (-not ($hello -contains 'hello')) "$($case.Name) : 无 english 模块时没有 hello 候选"
+        }
+
+        if ($case.Symbols) {
+            $alpha = Get-CandidateTexts $r.inputs.alpha
+            Assert-Equal 'α' $alpha[0] "$($case.Name) : alpha 首选 α"
+        }
+
+        $long = $r.inputs.zhegeyaowudeyaodaihenzhongyao
+        $longTop = (Get-CandidateTexts $long)[0]
+        Assert-True ($longTop.Length -ge 8) "$($case.Name) : 长句首选长度 ≥ 8（实际 '$longTop'）"
+        $slow = @(@($long.timings_ms) | Select-Object -Skip 1 | Where-Object { $_ -ge 100 })
+        Assert-Equal 0 $slow.Count "$($case.Name) : 长句每键 < 100ms（最慢 $(($long.timings_ms | Measure-Object -Maximum).Maximum)ms）"
+
+        if ($case.Emoji) {
+            $off = Get-CandidateTexts $r.emoji_off.kafei
+            Assert-True (-not (Test-HasEmojiGlyph ($off -join ''))) "$($case.Name) : 关闭 emoji_suggestion 后无 emoji"
+        }
+    }
+}
+
 Test-Structural
-Complete-Tests 'smoke/structural'
+Test-Deploy
+Complete-Tests 'smoke'
