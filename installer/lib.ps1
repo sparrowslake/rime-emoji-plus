@@ -573,3 +573,104 @@ function Invoke-RimeEmojiPlusInstall {
         ManifestPath = (Join-Path $RimeUserDir 'rime-emoji-plus.manifest')
     }
 }
+
+function Test-SafeRelativePath {
+    param([Parameter(Mandatory)][string]$Path)
+    if ([System.IO.Path]::IsPathRooted($Path)) { return $false }
+    foreach ($part in ($Path -split '[\/]')) {
+        if ($part -eq '..') { return $false }
+    }
+    return $true
+}
+
+function Invoke-RimeEmojiPlusUninstall {
+    param(
+        [string]$RimeUserDir,
+        [string]$WeaselDir,
+        [switch]$SkipDeploy,
+        [switch]$Force
+    )
+    if (-not $RimeUserDir) { $RimeUserDir = Find-RimeUserDir }
+    if (-not $RimeUserDir -or -not (Test-Path -LiteralPath $RimeUserDir)) { throw '找不到 Rime 用户目录' }
+    if (-not $SkipDeploy -and -not $WeaselDir) { $WeaselDir = Find-WeaselDir }
+    if (-not $SkipDeploy -and -not $WeaselDir) { throw '找不到小狼毫安装目录（需包含 WeaselDeployer.exe）' }
+
+    $manifest = Read-InstallManifest -RimeUserDir $RimeUserDir
+    $knownFiles = @(
+        'luna_pinyin_emoji.schema.yaml',
+        'lua/emoji_rank.lua',
+        'lua/en_rank.lua',
+        'lua/english_words.lua',
+        'easy_en.dict.yaml',
+        'easy_en.schema.yaml',
+        'symbols.dict.yaml',
+        'symbols.schema.yaml',
+        'opencc/emoji.json',
+        'opencc/emoji_word.txt',
+        'opencc/emoji_category.txt'
+    )
+
+    if ($manifest.Count -eq 0) {
+        $present = @($knownFiles | Where-Object { Test-Path -LiteralPath (Join-Path $RimeUserDir $_) })
+        if ($present.Count -eq 0) {
+            Write-Host '没有找到 rime-emoji-plus 的安装记录，也没有本项目文件。'
+        } else {
+            Write-Host '未找到安装清单，将删除以下本项目文件：'
+            foreach ($p in $present) { Write-Host "  $p" }
+            if (-not $Force) {
+                $answer = Read-Host '确认删除？输入 yes 继续'
+                if ($answer -ne 'yes') { Write-Host '已取消。'; return }
+            }
+            foreach ($p in $present) { Remove-Item -LiteralPath (Join-Path $RimeUserDir $p) -Force }
+        }
+    } else {
+        foreach ($rel in @($manifest.Keys)) {
+            if ($rel -eq 'default.custom.yaml') { continue }
+            if (-not (Test-SafeRelativePath -Path $rel)) {
+                Write-Host "警告：安装清单包含越界路径，已跳过：$rel" -ForegroundColor Yellow
+                continue
+            }
+            $path = Join-Path $RimeUserDir $rel
+            if ($manifest[$rel]) {
+                $restored = Restore-FromBackup -RimeUserDir $RimeUserDir -RelativePath $rel
+                if ($restored) { Write-Host "已恢复：$rel（来自 $(Split-Path -Leaf $restored)）" }
+                else { Write-Host "警告：找不到 $rel 的备份，保留当前文件。" -ForegroundColor Yellow }
+            } elseif (Test-Path -LiteralPath $path) {
+                Remove-Item -LiteralPath $path -Force
+                Write-Host "已删除：$rel"
+            }
+        }
+    }
+
+    $defaultPath = Join-Path $RimeUserDir 'default.custom.yaml'
+    if (Test-Path -LiteralPath $defaultPath) {
+        $text = Read-TextFileUtf8 -Path $defaultPath
+        $newText = Update-SchemaListText -Text $text -SchemaId 'luna_pinyin_emoji' -Remove
+        if ($newText -ne $text) { Write-TextFileNoBom -Path $defaultPath -Text $newText }
+        if ($manifest.Contains('default.custom.yaml') -and -not $manifest['default.custom.yaml'] -and (Test-EmptyPatchSkeleton -Text $newText)) {
+            Remove-Item -LiteralPath $defaultPath -Force
+            Write-Host '已删除安装时新建的 default.custom.yaml'
+        }
+    }
+
+    foreach ($dirName in @('lua', 'opencc')) {
+        $dir = Join-Path $RimeUserDir $dirName
+        if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -Path $dir -Force -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $dir -Force
+        }
+    }
+    $buildDir = Join-Path $RimeUserDir 'build'
+    if (Test-Path -LiteralPath $buildDir) {
+        Get-ChildItem -Path $buildDir -Filter 'luna_pinyin_emoji.*' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        Get-ChildItem -Path $buildDir -Filter 'symbols.*' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        Get-ChildItem -Path $buildDir -Filter 'easy_en.*' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    }
+    $manifestPath = Join-Path $RimeUserDir 'rime-emoji-plus.manifest'
+    if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
+
+    if (-not $SkipDeploy) {
+        Invoke-WeaselDeploy -WeaselDir $WeaselDir
+        Restart-Weasel -WeaselDir $WeaselDir
+    }
+    Write-Host '卸载完成。backup-* 目录已保留，确认无误后可手工删除。' -ForegroundColor Green
+}
