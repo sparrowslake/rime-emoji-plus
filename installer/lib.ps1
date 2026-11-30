@@ -76,9 +76,12 @@ function Find-WeaselDir {
     }
     foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
         if (-not $base -or -not (Test-Path $base)) { continue }
-        Get-ChildItem -Path $base -Directory -Filter 'weasel-*' -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending |
-            ForEach-Object { $candidates.Add($_.FullName) }
+        foreach ($scanRoot in @($base, (Join-Path $base 'Rime'))) {
+            if (-not (Test-Path -LiteralPath $scanRoot)) { continue }
+            Get-ChildItem -Path $scanRoot -Directory -Filter 'weasel-*' -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add($_.FullName) }
+        }
     }
     foreach ($dir in $candidates) {
         if (Test-Path -LiteralPath (Join-Path $dir 'WeaselDeployer.exe')) { return $dir }
@@ -279,11 +282,12 @@ function Update-SchemaListText {
         $lines.Add("    $entry")
     } else {
         $listAt = -1
-        $listIndent = '  '
+        $listIndent = $null
         for ($i = $patchAt + 1; $i -lt $lines.Count; $i++) {
             $line = $lines[$i]
             if ($line.Trim() -eq '') { continue }
             if ($line -match '^(\s*)\S' -and $Matches[1].Length -eq 0) { break }
+            if ($null -eq $listIndent) { $listIndent = $Matches[1] }
             if ($line -match '^(\s*)schema_list:\s*(#.*)?$') {
                 $listAt = $i
                 $listIndent = $Matches[1]
@@ -293,6 +297,7 @@ function Update-SchemaListText {
                 throw "schema_list 不是块序列写法（$($line.Trim())）"
             }
         }
+        if ($null -eq $listIndent) { $listIndent = '  ' }
         if ($listAt -lt 0) {
             $lines.Insert($patchAt + 1, ($listIndent + 'schema_list:'))
             $lines.Insert($patchAt + 2, ($listIndent + "  $entry"))
@@ -303,7 +308,7 @@ function Update-SchemaListText {
                 $line = $lines[$i]
                 if ($line.Trim() -eq '') { continue }
                 if ($line -match '^(\s*)-(\s|$)') {
-                    if ($Matches[1].Length -le $listIndent.Length) { break }
+                    if ($Matches[1].Length -lt $listIndent.Length) { break }
                     if ($null -eq $itemIndent) { $itemIndent = $Matches[1] }
                     $lastItem = $i
                     continue
@@ -415,7 +420,9 @@ function Restart-Weasel {
     $since = Get-Date
     $stop = Join-Path $WeaselDir 'stop_service.bat'
     if (Test-Path -LiteralPath $stop) {
-        & $stop | Out-Null
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $stop | Out-Null } finally { $ErrorActionPreference = $prevEap }
         for ($i = 0; $i -lt 8; $i++) {
             $alive = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue |
                 Where-Object { $before -contains [int]$_.Id })
@@ -495,7 +502,7 @@ function Invoke-RimeEmojiPlusInstall {
     if (-not $SkipDeploy -and -not $WeaselDir) { $WeaselDir = Find-WeaselDir }
     if (-not $SkipDeploy -and -not $WeaselDir -and -not $Quiet) {
         Write-Host '未能自动找到小狼毫安装目录（应包含 WeaselDeployer.exe）。' -ForegroundColor Yellow
-        $entered = Read-Host '请输入安装目录，例如 E:\Software\weasel-0.16.3'
+        $entered = Read-Host '请输入小狼毫安装目录，例如 "C:\Program Files\Rime\weasel-0.16.3"'
         if ($entered) { $WeaselDir = $entered.Trim().Trim('"') }
     }
     if (-not $SkipDeploy) {

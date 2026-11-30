@@ -27,6 +27,15 @@ try {
     $expectNoList = "patch:`n  schema_list:`n    - {schema: luna_pinyin_emoji}`n  `"menu/page_size`": 6`n"
     Assert-Equal $expectNoList (Update-SchemaListText -Text $noList -SchemaId 'luna_pinyin_emoji') 'patch 下无 schema_list 时新建'
 
+    $sameIndent = "patch:`n  schema_list:`n  - {schema: luna_pinyin}`n"
+    $expectSame = "patch:`n  schema_list:`n  - {schema: luna_pinyin}`n  - {schema: luna_pinyin_emoji}`n"
+    Assert-Equal $expectSame (Update-SchemaListText -Text $sameIndent -SchemaId 'luna_pinyin_emoji') '同级序列缩进样式：追加'
+    Assert-Equal $sameIndent (Update-SchemaListText -Text $expectSame -SchemaId 'luna_pinyin_emoji' -Remove) '同级序列缩进样式：删除还原'
+
+    $patchFour = "patch:`n    `"menu/page_size`": 6`n"
+    $expectFour = "patch:`n    schema_list:`n      - {schema: luna_pinyin_emoji}`n    `"menu/page_size`": 6`n"
+    Assert-Equal $expectFour (Update-SchemaListText -Text $patchFour -SchemaId 'luna_pinyin_emoji') 'patch 子项 4 空格缩进：新建 schema_list 使用同级缩进'
+
     $noPatch = "# 注释`n"
     $expectNoPatch = "# 注释`n`npatch:`n  schema_list:`n    - {schema: luna_pinyin_emoji}`n"
     Assert-Equal $expectNoPatch (Update-SchemaListText -Text $noPatch -SchemaId 'luna_pinyin_emoji') '无 patch 时追加'
