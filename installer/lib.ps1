@@ -435,3 +435,136 @@ function Restart-Weasel {
     }
     throw 'WeaselServer.exe 未能在 5 秒内重启'
 }
+
+function Read-ModuleSelection {
+    while ($true) {
+        Write-Host ''
+        Write-Host '请选择要安装的功能（逗号分隔，直接回车 = 全装）：'
+        Write-Host '  1) emoji 候选（推荐）'
+        Write-Host '  2) 英文单词混输（推荐）'
+        Write-Host '  3) 符号短语 α/℃/≈（推荐）'
+        Write-Host '  4) 候选数 6（推荐）'
+        $raw = Read-Host '选择'
+        if ([string]::IsNullOrWhiteSpace($raw)) { return @('emoji', 'english', 'symbols', 'page_size') }
+        $map = @{ '1' = 'emoji'; '2' = 'english'; '3' = 'symbols'; '4' = 'page_size' }
+        $selected = @()
+        $bad = $false
+        foreach ($token in ($raw -split '[,，\s]+')) {
+            if ($token -eq '') { continue }
+            if ($map.ContainsKey($token)) { $selected += $map[$token] }
+            else { $bad = $true }
+        }
+        if (-not $bad -and $selected.Count -gt 0) { return @($selected | Select-Object -Unique) }
+        Write-Host '输入无效，请输入 1-4 之间的数字，用逗号分隔。' -ForegroundColor Yellow
+    }
+}
+
+function Invoke-RimeEmojiPlusInstall {
+    param(
+        [string[]]$Modules,
+        [string]$RimeUserDir,
+        [string]$WeaselDir,
+        [switch]$SkipDeploy,
+        [switch]$Quiet
+    )
+    $repo = $script:RimeEmojiPlusRepo
+
+    if (-not $PSBoundParameters.ContainsKey('Modules')) {
+        if ($Quiet) { throw '静默模式下必须用 -Modules 指定模块' }
+        $Modules = @(Read-ModuleSelection)
+    }
+    $Modules = @($Modules | Where-Object { $_ } | Select-Object -Unique)
+    if ($Modules.Count -eq 0) { throw '未选择任何功能模块' }
+    foreach ($m in $Modules) {
+        if (-not $script:ModuleFiles.ContainsKey($m)) { throw "未知模块：$m" }
+    }
+
+    if (-not $RimeUserDir) { $RimeUserDir = Find-RimeUserDir }
+    if (-not $RimeUserDir) {
+        throw '找不到 Rime 用户目录（%APPDATA%\Rime）。请先启动一次小狼毫完成初始化，再重新运行安装。'
+    }
+    if (-not (Test-Path -LiteralPath $RimeUserDir)) {
+        New-Item -ItemType Directory -Path $RimeUserDir -Force | Out-Null
+    }
+
+    if (-not $SkipDeploy -and -not $WeaselDir) { $WeaselDir = Find-WeaselDir }
+    if (-not $SkipDeploy -and -not $WeaselDir -and -not $Quiet) {
+        Write-Host '未能自动找到小狼毫安装目录（应包含 WeaselDeployer.exe）。' -ForegroundColor Yellow
+        $entered = Read-Host '请输入安装目录，例如 E:\Software\weasel-0.16.3'
+        if ($entered) { $WeaselDir = $entered.Trim().Trim('"') }
+    }
+    if (-not $SkipDeploy) {
+        if (-not $WeaselDir -or -not (Test-Path -LiteralPath (Join-Path $WeaselDir 'WeaselDeployer.exe'))) {
+            throw "小狼毫安装目录无效（需包含 WeaselDeployer.exe）：$WeaselDir"
+        }
+    }
+
+    $probe = Join-Path $RimeUserDir '.rime-emoji-plus-write-test'
+    [System.IO.File]::WriteAllText($probe, 'ok')
+    Remove-Item -LiteralPath $probe -Force
+    $drive = (Get-Item -LiteralPath $RimeUserDir).PSDrive
+    if ($drive -and $drive.Free -lt 20MB) {
+        throw "用户目录所在磁盘剩余空间不足 20 MB（当前 $([math]::Round($drive.Free / 1MB)) MB）"
+    }
+
+    $targets = @(Get-PlannedTargets -Modules $Modules)
+    $preexisting = [ordered]@{}
+    foreach ($t in $targets) { $preexisting[$t] = Test-Path -LiteralPath (Join-Path $RimeUserDir $t) }
+
+    $backupDir = $null
+    if (@($targets | Where-Object { $preexisting[$_] }).Count -gt 0) {
+        $backupDir = New-BackupDir -RimeUserDir $RimeUserDir
+        Backup-RimeFiles -RimeUserDir $RimeUserDir -RelativePaths $targets -BackupDir $backupDir
+        if (-not $Quiet) { Write-Host "已备份到：$backupDir" }
+    }
+
+    try {
+        $templatePath = Join-Path $repo 'schema/luna_pinyin_emoji.schema.yaml'
+        $schemaText = New-SchemaContent -TemplatePath $templatePath -Modules $Modules
+        Write-TextFileNoBom -Path (Join-Path $RimeUserDir 'luna_pinyin_emoji.schema.yaml') -Text $schemaText
+
+        foreach ($f in (Get-ModuleFileMap -Modules $Modules)) {
+            $src = Join-Path $repo $f.Source
+            if (-not (Test-Path -LiteralPath $src)) { throw "仓库缺少文件：$($f.Source)" }
+            $dst = Join-Path $RimeUserDir $f.Target
+            $dstDir = Split-Path -Parent $dst
+            if ($dstDir -and -not (Test-Path -LiteralPath $dstDir)) {
+                New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
+
+        Merge-InstallManifest -RimeUserDir $RimeUserDir -Entries $preexisting
+
+        $defaultPath = Join-Path $RimeUserDir 'default.custom.yaml'
+        $oldText = if (Test-Path -LiteralPath $defaultPath) { Read-TextFileUtf8 -Path $defaultPath } else { '' }
+        try {
+            $newText = Update-SchemaListText -Text $oldText -SchemaId 'luna_pinyin_emoji'
+        } catch {
+            throw ("无法自动修改 default.custom.yaml：$($_.Exception.Message)`n请手工在 patch/schema_list 下加入：    - {schema: luna_pinyin_emoji}")
+        }
+        if ($newText -ne $oldText) { Write-TextFileNoBom -Path $defaultPath -Text $newText }
+
+        if (-not $SkipDeploy) {
+            if (-not $Quiet) { Write-Host '正在部署（WeaselDeployer）……' }
+            Invoke-WeaselDeploy -WeaselDir $WeaselDir
+            Restart-Weasel -WeaselDir $WeaselDir
+        }
+    } catch {
+        if ($backupDir) { $_.Exception.Data['BackupDir'] = $backupDir }
+        throw
+    }
+
+    if (-not $Quiet) {
+        Write-Host ''
+        Write-Host '安装完成。' -ForegroundColor Green
+        Write-Host '按 F4 或 Ctrl+` 打开方案选单，选择「朙月拼音·Emoji」。'
+    }
+    return [pscustomobject]@{
+        Modules      = $Modules
+        RimeUserDir  = $RimeUserDir
+        SchemaPath   = (Join-Path $RimeUserDir 'luna_pinyin_emoji.schema.yaml')
+        BackupDir    = $backupDir
+        ManifestPath = (Join-Path $RimeUserDir 'rime-emoji-plus.manifest')
+    }
+}
