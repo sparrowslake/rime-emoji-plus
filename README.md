@@ -13,6 +13,9 @@
 | `hello` | `hello` 直接作为首选；`he` 打中文时 `he` 在候选第 6 位，不抢首选 |
 | `alpha` | α 首选（还有 ℃、≈、±、√、→、× 等，见下） |
 | 长句 | 首选中文长句；预热后每键实测 < 20 ms（首键约 40–60 ms） |
+<img width="200" height="290" alt="图片" src="https://github.com/user-attachments/assets/73d95959-9bcb-44de-a105-42f46b34ce44" />
+<img width="197" height="287" alt="图片" src="https://github.com/user-attachments/assets/782b490d-481d-410f-af71-7973304d94b3" />
+<img width="201" height="290" alt="图片" src="https://github.com/user-attachments/assets/c73ce619-74fe-4447-8f43-ea9e4594f04a" />
 
 emoji 候选只在**首选是多字词**时出现，且可以用方案开关
 `emoji_suggestion` 随时关掉（F4 菜单里切换）。
