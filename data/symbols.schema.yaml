@@ -1,0 +1,36 @@
+# Rime schema: symbols
+# 仅作为符号词库依赖存在，不在方案选单中出现。
+# 供 luna_pinyin_emoji 的 symbols 翻译器调用。
+
+schema:
+  schema_id: symbols
+  name: Symbols
+  version: "1.0"
+
+engine:
+  processors:
+    - ascii_composer
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - table_translator
+  filters:
+    - uniquifier
+
+speller:
+  alphabet: "abcdefghijklmnopqrstuvwxyz"
+  delimiter: " "
+
+translator:
+  dictionary: symbols
+  enable_completion: false
+  enable_sentence: false
+  enable_user_dict: false

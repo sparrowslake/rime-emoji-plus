@@ -69,6 +69,12 @@ try {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer/install.ps1') -Modules emoji -RimeUserDir $cliDir -SkipDeploy -Quiet
     Assert-Equal 0 $LASTEXITCODE 'install.ps1 退出码 0'
     Assert-True (Test-Path (Join-Path $cliDir 'luna_pinyin_emoji.schema.yaml')) 'CLI 安装完成'
+
+    $cliDir2 = Join-Path $tmpRoot 'user4'
+    New-Item -ItemType Directory -Path $cliDir2 | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer/install.ps1') -Modules emoji,english -RimeUserDir $cliDir2 -SkipDeploy -Quiet
+    Assert-Equal 0 $LASTEXITCODE '逗号分隔 -Modules 退出码 0'
+    Assert-True (Test-Path (Join-Path $cliDir2 'easy_en.dict.yaml')) '逗号分隔 -Modules 安装了 english'
 } finally {
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

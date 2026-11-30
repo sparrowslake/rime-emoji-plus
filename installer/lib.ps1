@@ -111,7 +111,8 @@ $script:ModuleFiles = @{
         [pscustomobject]@{ Source = 'data/easy_en.schema.yaml'; Target = 'easy_en.schema.yaml' }
     )
     symbols = @(
-        [pscustomobject]@{ Source = 'data/symbols.dict.yaml'; Target = 'symbols.dict.yaml' }
+        [pscustomobject]@{ Source = 'data/symbols.dict.yaml'; Target = 'symbols.dict.yaml' },
+        [pscustomobject]@{ Source = 'data/symbols.schema.yaml'; Target = 'symbols.schema.yaml' }
     )
     page_size = @()
 }
@@ -473,7 +474,11 @@ function Invoke-RimeEmojiPlusInstall {
         if ($Quiet) { throw '静默模式下必须用 -Modules 指定模块' }
         $Modules = @(Read-ModuleSelection)
     }
-    $Modules = @($Modules | Where-Object { $_ } | Select-Object -Unique)
+    $Modules = @($Modules |
+        ForEach-Object { [string]$_ -split '[,，]' } |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_ } |
+        Select-Object -Unique)
     if ($Modules.Count -eq 0) { throw '未选择任何功能模块' }
     foreach ($m in $Modules) {
         if (-not $script:ModuleFiles.ContainsKey($m)) { throw "未知模块：$m" }

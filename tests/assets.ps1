@@ -11,6 +11,7 @@ $required = @(
     @{ Path = 'data/english_words.lua'; MinBytes = 1500000 },
     @{ Path = 'data/easy_en.schema.yaml'; MinBytes = 300 },
     @{ Path = 'data/symbols.dict.yaml'; MinBytes = 300 },
+    @{ Path = 'data/symbols.schema.yaml'; MinBytes = 300 },
     @{ Path = 'data/opencc/emoji.json'; MinBytes = 200 },
     @{ Path = 'data/opencc/emoji_word.txt'; MinBytes = 100000 },
     @{ Path = 'data/opencc/emoji_category.txt'; MinBytes = 10000 },
@@ -53,6 +54,7 @@ foreach ($name in @('rime-emoji', 'rime-easy-en')) {
 Write-Host '== 编码 =='
 Assert-NoBom -Path (Join-Path $repo 'data/symbols.dict.yaml') -Message 'symbols.dict.yaml 无 BOM'
 Assert-NoBom -Path (Join-Path $repo 'data/easy_en.schema.yaml') -Message 'easy_en.schema.yaml 无 BOM'
+Assert-NoBom -Path (Join-Path $repo 'data/symbols.schema.yaml') -Message 'symbols.schema.yaml 无 BOM'
 $ps1Dirs = @('installer', 'tests', 'tools')
 $ps1Files = @()
 foreach ($d in $ps1Dirs) {

@@ -23,6 +23,9 @@ schema:
     # >>> module: english
     - easy_en
     # <<< module: english
+    # >>> module: symbols
+    - symbols
+    # <<< module: symbols
 
 switches:
   - { name: ascii_mode, reset: 0, states: [ 中文, 西文 ] }
