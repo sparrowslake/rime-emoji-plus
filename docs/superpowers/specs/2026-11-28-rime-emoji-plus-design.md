@@ -139,7 +139,7 @@ engine:
 | `schema.dependencies` 必须抄全 | 上游有 `stroke`（反查用），覆盖时漏掉会破坏 `` ` `` 反查 |
 | `engine.filters` 整段覆盖 | 基础序列 = (emoji) `simplifier@emoji_suggestion` → `simplifier` → (emoji) `lua_filter@*emoji_rank` → (en_rank) → `uniquifier`；`uniquifier` 永远最后（它会对"菜单已准备的列表"去重，放前面会产生重复中文候选） |
 | `engine.translators` 整段覆盖 | 基础四项 + 可选 english / symbols |
-| `menu/page_size: 6` | 优先写在 schema 内；实现时用部署实测确认。若不生效，安装器改 `default.custom.yaml` 的 `menu/page_size` 行（无该行则追加） |
+| `menu/page_size: 6` | 可选模块，默认不写；写入时用部署实测确认（v1.0.1 实测在 schema 内直接生效）。不选则沿用用户 `default.yaml` 的每页候选数 |
 
 ### 5.3 模块定义
 
@@ -148,9 +148,9 @@ engine:
 | `emoji` | `lua/emoji_rank.lua`、`data/opencc/*`（3 个） | filters 增加 `simplifier@emoji_suggestion` + `lua_filter@*emoji_rank`；switches 增加 `emoji_suggestion`；追加 `emoji_suggestion:` 配置块 | 无（不依赖 english） |
 | `english` | `lua/en_rank.lua`、`data/easy_en.dict.yaml`、`data/easy_en.schema.yaml`、`data/english_words.lua` | translators 增加 `table_translator@english`；dependencies 增加 `easy_en`；filters 增加 `lua_filter@*en_rank`；追加 `english:` 配置块 | 无（不依赖 emoji） |
 | `symbols` | `data/symbols.dict.yaml`、`data/symbols.schema.yaml` | translators 增加 `table_translator@symbols`；dependencies 增加 `symbols`；追加 `symbols:` 配置块 | 无（`symbols.schema.yaml` 是随包部署的依赖方案：librime 只编译随已部署 schema 存在的词典） |
-| `page_size` | 无 | 写入 `menu: page_size: 6`（回退方案见 5.2） | 无 |
+| `page_size` | 无 | 写入 `menu: page_size: 6`（可选模块，默认不安装） | 无 |
 
-模块两两独立，共 2³=8 种组合（page_size 是独立布尔，不影响 schema 结构，测试时固定开启）。
+模块两两独立，共 2³=8 种组合（page_size 是独立布尔、默认关闭；测试时分别覆盖开/关）。
 
 `symbols` 使用**新增独立翻译器**而不是覆盖 `custom_phrase` 的字典名，理由：`custom_phrase` 翻译器读的是用户自己的 `custom_phrase.txt`，覆盖字典会让用户已有个性短语失效。
 
@@ -159,26 +159,30 @@ engine:
 ### 6.1 流程
 
 1. **定位目录**
-   - Weasel 安装目录：注册表 `HKCU\Software\Rime\Weasel` 的 `InstallDir`；失败则探测 `%ProgramFiles%\Rime\weasel-*`、`%ProgramFiles(x86)%\Rime\weasel-*`；再失败要求用户手动输入（校验目录内有 `WeaselDeployer.exe`）
+   - Weasel 安装目录：注册表 `HKCU\Software\Rime\Weasel` 的 `InstallDir`；失败则探测 `%ProgramFiles%\Rime\weasel-*`、`%ProgramFiles(x86)%\Rime\weasel-*`；再失败要求用户手动输入（校验目录内有 `rime.dll`）
    - 用户目录：`%APPDATA%\Rime`；不存在则询问是否由 Weasel 先初始化
-2. **预检**：`WeaselDeployer.exe` 存在；用户目录可写；磁盘剩余 > 20 MB
+2. **预检**：`rime.dll` 与共享数据目录 `data/` 存在；用户目录可写；磁盘剩余 > 20 MB
 3. **备份**：将本次可能写入的每个文件（`schema/luna_pinyin_emoji.schema.yaml`、`lua/*.lua`、`data/*`、`opencc/*`、`default.custom.yaml`）若已存在则复制到 `Rime\backup-<yyyyMMdd-HHmmss>\`，并写 `backup-manifest.txt` 记录文件清单
 4. **文本菜单**：
    ```
-   请选择要安装的功能（逗号分隔，直接回车 = 全装）：
+   请选择要安装的功能（逗号分隔，直接回车 = 安装 1-3）：
      1) emoji 候选（推荐）
      2) 英文单词混输（推荐）
      3) 符号短语 α/℃/≈（推荐）
-     4) 候选数 6（推荐）
+     4) 每页 6 个候选（可选，不选则沿用你原有的每页候选数）
    ```
    非法输入重新询问；重复运行会按新选择重新生成（幂等）
 5. **生成 schema**：从模板删除未选模块的标记块，写入 `Rime\luna_pinyin_emoji.schema.yaml`
 6. **复制文件**：按模块清单复制；全部用覆盖写（备份已做）
 7. **写安装清单**：`Rime\rime-emoji-plus.manifest` 记录本次写入的每个路径，以及该路径在安装前是否已存在（卸载时据此决定"删除"还是"从备份恢复"）
 8. **编辑 `default.custom.yaml`**：在 `patch:` → `schema_list:` 末尾插入 `    - {schema: luna_pinyin_emoji}`；已存在则跳过；文件不存在则新建。文本编辑失败时不静默继续，打印手工修改指引
-9. **部署**：`cmd /c "cd /d <install_dir> && WeaselDeployer.exe /deploy"`，检查退出码；并检查 `%TEMP%\rime.weasel\` 最新日志不含 `ERROR`
-10. **重启**：`stop_service.bat` → `start_service.bat`
-11. **收尾**：打印"按 F4 或 Ctrl+` 选择『朙月拼音·Emoji』"
+9. **部署（v1.0.1 重设计）**：`WeaselDeployer.exe /deploy` 在部分机器上对方案重建是静默空操作（2026-11-30 实测），改为：
+   1. `stop_service.bat` 停止 `WeaselServer`（停不下来则报错中止，避免文件占用）
+   2. PowerShell P/Invoke 调 `rime.dll`：`RimeSetup` → `RimeInitialize` → `RimeStartMaintenance(True)` → `RimeJoinMaintenanceThread` → `RimeFinalize`（RimeTraits 布局与 `data_size=sizeof-4` 同 `tools/check_schema.py`）
+   3. 校验 `build/default.yaml` 的 `schema_list` 含 `luna_pinyin_emoji` 且 `build/luna_pinyin_emoji.schema.yaml` 存在；否则报错并提示删除 `build` 后重试
+   4. `start_service.bat` 启动服务（无论校验成败都尝试启动）
+   维护日志写入 `%TEMP%\rime-emoji-plus\`，新增行出现 glog 错误格式（`E\d{8}\s`）即失败
+10. **收尾**：打印"按 F4 或 Ctrl+` 选择『朙月拼音·Emoji』"
 
 ### 6.2 失败处理
 
@@ -189,7 +193,7 @@ engine:
 
 1. 从 `default.custom.yaml` 移除 `luna_pinyin_emoji` 条目
 2. 按 `rime-emoji-plus.manifest` 逐项处理：安装前不存在的文件直接删除；安装前已存在（即原本是用户/他项目的文件）的从最近一次 `backup-*` 恢复
-3. 部署 + 重启
+3. 停服务 → `rime.dll` 完整维护重建 → 校验方案已从 `build/default.yaml` 与 `build/*` 移除 → 启服务
 4. 保留 `backup-*` 目录，不删除用户任何数据
 
 没有 manifest 时（手工复制的场景）：只删除本项目独有的文件名，并在删除前逐个列出让用户确认。
@@ -203,7 +207,8 @@ engine:
    - `emoji` 未选时无 `emoji_suggestion`、`emoji_rank`；`english` 未选时无 `easy_en`、`english`、`en_rank`；`symbols` 未选时无 `symbols`
    - 所有组合中 `uniquifier` 都是 `filters` 最后一项
    - `dependencies` 恒含 `stroke`
-2. 对"全选"与"仅 emoji"两种组合执行一次真实部署，断言部署日志无 ERROR 且 `build\luna_pinyin_emoji.schema.yaml` 生成成功
+2. 对"全选"、"默认（无 page_size）"与"仅 emoji"三种组合执行一次真实部署，断言部署日志无 ERROR、`build\luna_pinyin_emoji.schema.yaml` 生成成功、`build/default.yaml` 含新方案；默认组合断言每页 5 个候选
+3. 用安装器自身的 PowerShell `Invoke-RimeMaintenance` 在临时目录实测一次维护部署，断言 `Assert-SchemaDeployed` 通过
 
 ### 7.2 手工验收清单（写入 README 与发布检查表）
 
@@ -213,7 +218,7 @@ engine:
 | `hun` | 无 emoji |
 | `alpha` | α 首选（symbols 模块） |
 | `hello` | hello 首选 |
-| `he` | 和 为首选，`he` 在第 6 位（english 模块） |
+| `he` | 和 为首选，`he` 在第一页末位（选 page_size 模块时第 6 位，默认每页 5 时第 5 位） |
 | `zhegeyaowudeyaodaihenzhongyao` | 中文长句首选不变，每键 < 20 ms |
 | 关闭 emoji 开关（F4）后 `kafei` | 无 emoji |
 
@@ -243,7 +248,7 @@ engine:
 
 | 风险 | 影响 | 缓解 |
 |---|---|---|
-| `menu/page_size` 写在 schema 内不生效 | 候选数仍为默认 | 实现时实测；回退为编辑 `default.custom.yaml` |
+| `menu/page_size` 写在 schema 内不生效 | 候选数仍为默认 | v1.0.1 实测 schema 内直接生效；该模块默认不装，只有显式勾选才写入 |
 | 用户改过上游 `luna_pinyin.schema.yaml` | 继承结果与预期不同 | README 注明"基于官方 luna_pinyin 方案"，FAQ 给出恢复建议 |
 | Weasel 安装目录不在注册表/常见路径 | 安装失败 | 手动输入兜底 + 校验可执行文件 |
 | `default.custom.yaml` 结构异常导致插入失败 | 方案不在选单 | 明确报错 + 打印手工修改步骤，不静默 |

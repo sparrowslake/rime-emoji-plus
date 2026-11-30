@@ -4,9 +4,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 $outDir = Join-Path $env:TEMP ("rep-pack-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 try {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'pack.ps1') -Version '1.0.0' -OutDir $outDir
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'pack.ps1') -Version '1.0.1' -OutDir $outDir
     Assert-Equal 0 $LASTEXITCODE 'pack.ps1 退出码 0'
-    $zip = Join-Path $outDir 'rime-emoji-plus-v1.0.0.zip'
+    $zip = Join-Path $outDir 'rime-emoji-plus-v1.0.1.zip'
     Assert-True (Test-Path -LiteralPath $zip) '生成 zip'
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -56,7 +56,7 @@ try {
     New-Item -ItemType Directory -Path $outDir2 -Force | Out-Null
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'pack.ps1') -OutDir $outDir2
     Assert-Equal 0 $LASTEXITCODE 'pack.ps1（不带 -Version）退出码 0'
-    Assert-True (Test-Path -LiteralPath (Join-Path $outDir2 'rime-emoji-plus-v1.0.0.zip')) '从 schema 模板读取版本号 1.0.0'
+    Assert-True (Test-Path -LiteralPath (Join-Path $outDir2 'rime-emoji-plus-v1.0.1.zip')) '从 schema 模板读取版本号 1.0.1'
 } finally {
     Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -57,6 +57,13 @@ try {
     Assert-True ($enTargets -contains 'lua/english_words.lua') 'english 把词表装到 lua/'
     Assert-Throws { Get-PlannedTargets -Modules @('bogus') } '未知模块报错'
 
+    Write-Host '== 默认模块选择 =='
+    Assert-Equal 3 $script:DefaultModules.Count '默认选 3 个模块'
+    foreach ($m in @('emoji', 'english', 'symbols')) {
+        Assert-True ($script:DefaultModules -contains $m) "默认包含 $m"
+    }
+    Assert-True (-not ($script:DefaultModules -contains 'page_size')) 'page_size 默认不安装'
+
     Write-Host '== 备份与 manifest =='
     $userDir = Join-Path $tmpRoot 'user'
     New-Item -ItemType Directory -Path (Join-Path $userDir 'lua') -Force | Out-Null
@@ -95,7 +102,7 @@ try {
     Write-Host '== 目录探测（本机） =='
     $weasel = Find-WeaselDir
     if ($weasel) {
-        Assert-True (Test-Path (Join-Path $weasel 'WeaselDeployer.exe')) "Find-WeaselDir 返回可用目录：$weasel"
+        Assert-True (Test-Path (Join-Path $weasel 'rime.dll')) "Find-WeaselDir 返回可用目录：$weasel"
     } else {
         Write-Host '  skip Find-WeaselDir：本机未安装小狼毫'
     }

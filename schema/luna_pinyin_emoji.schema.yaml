@@ -13,7 +13,7 @@ __include: luna_pinyin_simp.schema:/
 schema:
   schema_id: luna_pinyin_emoji
   name: 朙月拼音·Emoji
-  version: "1.0.0"
+  version: "1.0.1"
   author:
     - rime-emoji-plus contributors
   description: |

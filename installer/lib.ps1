@@ -84,7 +84,7 @@ function Find-WeaselDir {
         }
     }
     foreach ($dir in $candidates) {
-        if (Test-Path -LiteralPath (Join-Path $dir 'WeaselDeployer.exe')) { return $dir }
+        if (Test-Path -LiteralPath (Join-Path $dir 'rime.dll')) { return $dir }
     }
     return $null
 }
@@ -119,6 +119,8 @@ $script:ModuleFiles = @{
     )
     page_size = @()
 }
+
+$script:DefaultModules = @('emoji', 'english', 'symbols')
 
 function Get-ModuleFileMap {
     param([string[]]$Modules)
@@ -363,11 +365,8 @@ function Get-DeployErrors {
     $logs = @(Get-ChildItem -Path $LogDir -Filter '*.log' -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -ge $Since })
     foreach ($log in $logs) {
-        $text = if ($Offsets -and $Offsets.ContainsKey($log.FullName)) {
-            Read-AppendedText -Path $log.FullName -Offset ([long]$Offsets[$log.FullName])
-        } else {
-            [System.IO.File]::ReadAllText($log.FullName)
-        }
+        $offset = if ($Offsets -and $Offsets.ContainsKey($log.FullName)) { [long]$Offsets[$log.FullName] } else { 0 }
+        $text = Read-AppendedText -Path $log.FullName -Offset $offset
         $lineNo = 0
         foreach ($line in ($text -split "`r?`n")) {
             $lineNo++
@@ -379,23 +378,177 @@ function Get-DeployErrors {
     return $errors
 }
 
-function Invoke-WeaselDeploy {
-    param([Parameter(Mandatory)][string]$WeaselDir)
-    $deployer = Join-Path $WeaselDir 'WeaselDeployer.exe'
-    if (-not (Test-Path -LiteralPath $deployer)) { throw "找不到 $deployer" }
-    $since = (Get-Date).AddSeconds(-2)
-    $logDir = Join-Path $env:TEMP 'rime.weasel'
-    $offsets = @{}
-    if (Test-Path -LiteralPath $logDir) {
-        foreach ($f in @(Get-ChildItem -Path $logDir -Filter '*.log' -ErrorAction SilentlyContinue)) {
-            $offsets[$f.FullName] = [long]$f.Length
-        }
+$script:RimeNativeSource = @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace RimeEmojiPlus
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RimeTraits
+    {
+        public int data_size;
+        public IntPtr shared_data_dir;
+        public IntPtr user_data_dir;
+        public IntPtr distribution_name;
+        public IntPtr distribution_code_name;
+        public IntPtr distribution_version;
+        public IntPtr app_name;
+        public IntPtr modules;
+        public int min_log_level;
+        public IntPtr log_dir;
+        public IntPtr prebuilt_data_dir;
+        public IntPtr staging_dir;
     }
-    $proc = Start-Process -FilePath $deployer -ArgumentList '/deploy' -WorkingDirectory $WeaselDir -Wait -PassThru
-    if ($proc.ExitCode -ne 0) { throw "WeaselDeployer.exe /deploy 退出码 $($proc.ExitCode)" }
+
+    public static class Native
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+
+        [DllImport("rime.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void RimeSetup(ref RimeTraits traits);
+
+        [DllImport("rime.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void RimeInitialize(ref RimeTraits traits);
+
+        [DllImport("rime.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void RimeFinalize();
+
+        [DllImport("rime.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int RimeStartMaintenance(int fullCheck);
+
+        [DllImport("rime.dll", CallingConvention = CallingConvention.Cdecl)]
+        public static extern void RimeJoinMaintenanceThread();
+    }
+}
+'@
+
+function New-Utf8Pointer {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $ptr = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length + 1)
+    if ($bytes.Length -gt 0) {
+        [System.Runtime.InteropServices.Marshal]::Copy($bytes, 0, $ptr, $bytes.Length)
+    }
+    [System.Runtime.InteropServices.Marshal]::WriteByte($ptr, $bytes.Length, 0)
+    return $ptr
+}
+
+function Invoke-RimeMaintenance {
+    param(
+        [Parameter(Mandatory)][string]$WeaselDir,
+        [Parameter(Mandatory)][string]$RimeUserDir
+    )
+    $rimeDll = Join-Path $WeaselDir 'rime.dll'
+    if (-not (Test-Path -LiteralPath $rimeDll)) { throw "找不到 $rimeDll" }
+    $sharedDir = Join-Path $WeaselDir 'data'
+    if (-not (Test-Path -LiteralPath $sharedDir)) { throw "找不到小狼毫共享数据目录：$sharedDir" }
+    if ($script:RimeMaintenanceUsed) {
+        throw '本进程已执行过一次 Rime 维护部署（rime.dll 无法在同一进程内重复初始化），请重新运行安装器或卸载器。'
+    }
+    if (-not ('RimeEmojiPlus.Native' -as [type])) {
+        Add-Type -TypeDefinition $script:RimeNativeSource -ErrorAction Stop
+    }
+    $handle = [RimeEmojiPlus.Native]::LoadLibraryEx($rimeDll, [IntPtr]::Zero, 0x00000008)
+    if ($handle -eq [IntPtr]::Zero) {
+        $code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "无法加载 $rimeDll（Win32 错误 $code）"
+    }
+
+    $logDir = Join-Path $env:TEMP 'rime-emoji-plus'
+    if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+    $since = (Get-Date).AddSeconds(-2)
+    $offsets = @{}
+    foreach ($f in @(Get-ChildItem -Path $logDir -Filter '*.log' -ErrorAction SilentlyContinue)) {
+        $offsets[$f.FullName] = [long]$f.Length
+    }
+
+    $ptrs = New-Object System.Collections.Generic.List[IntPtr]
+    $initialized = $false
+    $maintenanceStarted = $false
+    try {
+        foreach ($value in @($sharedDir, $RimeUserDir, 'Weasel', 'rime.weasel', '0.16.3', 'rime.emojiplus.install', $logDir)) {
+            $ptrs.Add((New-Utf8Pointer -Text $value))
+        }
+
+        $traits = New-Object RimeEmojiPlus.RimeTraits
+        $traits.data_size = [System.Runtime.InteropServices.Marshal]::SizeOf([type][RimeEmojiPlus.RimeTraits]) - 4
+        $traits.shared_data_dir = $ptrs[0]
+        $traits.user_data_dir = $ptrs[1]
+        $traits.distribution_name = $ptrs[2]
+        $traits.distribution_code_name = $ptrs[3]
+        $traits.distribution_version = $ptrs[4]
+        $traits.app_name = $ptrs[5]
+        $traits.min_log_level = 1
+        $traits.log_dir = $ptrs[6]
+
+        [RimeEmojiPlus.Native]::RimeSetup([ref]$traits)
+        $script:RimeMaintenanceUsed = $true
+        [RimeEmojiPlus.Native]::RimeInitialize([ref]$traits)
+        $initialized = $true
+        $maintenanceStarted = ([RimeEmojiPlus.Native]::RimeStartMaintenance(1) -ne 0)
+        if (-not $maintenanceStarted) { throw 'RimeStartMaintenance 返回失败（维护未能启动）' }
+        [RimeEmojiPlus.Native]::RimeJoinMaintenanceThread()
+        $maintenanceStarted = $false
+    } finally {
+        if ($maintenanceStarted) {
+            try { [RimeEmojiPlus.Native]::RimeJoinMaintenanceThread() } catch { }
+        }
+        if ($initialized) {
+            try { [RimeEmojiPlus.Native]::RimeFinalize() } catch { }
+        }
+        foreach ($p in $ptrs) { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($p) }
+    }
+
+    # glog 在 RimeFinalize 前不释放日志文件句柄，必须在收尾后再扫描
     $errors = @(Get-DeployErrors -LogDir $logDir -Since $since -Offsets $offsets)
     if ($errors.Count -gt 0) {
-        throw ("部署日志出现错误：`n" + (($errors | Select-Object -First 5) -join "`n"))
+        throw ("维护日志出现错误：`n" + (($errors | Select-Object -First 5) -join "`n"))
+    }
+}
+
+function Test-SchemaInBuildDefault {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][string]$SchemaId
+    )
+    $path = Join-Path $RimeUserDir 'build/default.yaml'
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    $text = Read-TextFileUtf8 -Path $path
+    return [bool]($text -match ('(?m)^\s*-\s*schema:\s*' + [regex]::Escape($SchemaId) + '\s*$'))
+}
+
+function Assert-SchemaDeployed {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][string]$SchemaId
+    )
+    $problems = @()
+    if (-not (Test-Path -LiteralPath (Join-Path $RimeUserDir "build/${SchemaId}.schema.yaml"))) {
+        $problems += "缺少 build/${SchemaId}.schema.yaml"
+    }
+    if (-not (Test-SchemaInBuildDefault -RimeUserDir $RimeUserDir -SchemaId $SchemaId)) {
+        $problems += "build/default.yaml 的 schema_list 未包含 $SchemaId"
+    }
+    if ($problems.Count -gt 0) {
+        throw ("部署未生效：`n  " + ($problems -join "`n  ") + "`n可删除用户目录下的 build 文件夹后重新运行安装器。")
+    }
+}
+
+function Assert-SchemaRemoved {
+    param(
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][string]$SchemaId
+    )
+    $problems = @()
+    if (Test-SchemaInBuildDefault -RimeUserDir $RimeUserDir -SchemaId $SchemaId) {
+        $problems += "build/default.yaml 的 schema_list 仍包含 $SchemaId"
+    }
+    $left = @(Get-ChildItem -Path (Join-Path $RimeUserDir 'build') -Filter "${SchemaId}.*" -File -ErrorAction SilentlyContinue)
+    if ($left.Count -gt 0) { $problems += "build 目录仍有 ${SchemaId}.* 产物" }
+    if ($problems.Count -gt 0) {
+        throw ("卸载后方案仍残留在 build 中：`n  " + ($problems -join "`n  ") + "`n可删除用户目录下的 build 文件夹后重新运行卸载器。")
     }
 }
 
@@ -414,46 +567,86 @@ function Test-WeaselRestarted {
     return $false
 }
 
-function Restart-Weasel {
+function Stop-WeaselServer {
+    param([Parameter(Mandatory)][string]$WeaselDir)
+    $before = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+    if ($before.Count -eq 0) { return }
+    # 直接调 exe：经 PowerShell 调用 stop_service.bat 时 %~dp0 展开不可靠，会报“找不到 weaselserver.exe”
+    $exe = Join-Path $WeaselDir 'WeaselServer.exe'
+    if (Test-Path -LiteralPath $exe) {
+        $cmd = 'cd /d "' + $WeaselDir.TrimEnd('\') + '" && WeaselServer.exe /q'
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { cmd.exe /c $cmd 2>&1 | Out-Null } finally { $ErrorActionPreference = $prevEap }
+        for ($i = 0; $i -lt 12; $i++) {
+            $alive = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue |
+                Where-Object { $before -contains [int]$_.Id })
+            if ($alive.Count -eq 0) { return }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    $alive = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue | Where-Object { $before -contains [int]$_.Id })
+    if ($alive.Count -gt 0) {
+        $alive | Stop-Process -Force -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 12; $i++) {
+            $still = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue |
+                Where-Object { $before -contains [int]$_.Id })
+            if ($still.Count -eq 0) { return }
+            Start-Sleep -Milliseconds 250
+        }
+        throw '无法停止 WeaselServer，为避免文件被占用，部署中止'
+    }
+}
+
+function Start-WeaselServer {
     param([Parameter(Mandatory)][string]$WeaselDir)
     $before = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
     $since = Get-Date
-    $stop = Join-Path $WeaselDir 'stop_service.bat'
-    if (Test-Path -LiteralPath $stop) {
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try { & $stop | Out-Null } finally { $ErrorActionPreference = $prevEap }
-        for ($i = 0; $i -lt 8; $i++) {
-            $alive = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue |
-                Where-Object { $before -contains [int]$_.Id })
-            if ($alive.Count -eq 0) { break }
-            Start-Sleep -Milliseconds 250
-        }
-    } else {
-        Write-Warning '找不到 stop_service.bat，无法停止现有 WeaselServer，将尝试直接启动'
-    }
-    Start-Sleep -Milliseconds 500
-    $start = Join-Path $WeaselDir 'start_service.bat'
-    if (-not (Test-Path -LiteralPath $start)) { throw "找不到 $start" }
-    Start-Process -FilePath $start -WorkingDirectory $WeaselDir -WindowStyle Hidden | Out-Null
+    $exe = Join-Path $WeaselDir 'WeaselServer.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { throw "找不到 $exe" }
+    Start-Process -FilePath $exe -WorkingDirectory $WeaselDir -WindowStyle Hidden | Out-Null
     for ($i = 0; $i -lt 20; $i++) {
         Start-Sleep -Milliseconds 250
         $procs = @(Get-Process -Name 'WeaselServer' -ErrorAction SilentlyContinue)
         if (Test-WeaselRestarted -BeforeIds $before -Processes $procs -Since $since) { return }
     }
-    throw 'WeaselServer.exe 未能在 5 秒内重启'
+    throw 'WeaselServer.exe 未能在 5 秒内启动'
+}
+
+function Invoke-RimeDeploy {
+    param(
+        [Parameter(Mandatory)][string]$WeaselDir,
+        [Parameter(Mandatory)][string]$RimeUserDir,
+        [Parameter(Mandatory)][string]$SchemaId,
+        [switch]$ExpectAbsent,
+        [switch]$Quiet
+    )
+    if (-not $Quiet) { Write-Host '正在停止小狼毫服务……' }
+    Stop-WeaselServer -WeaselDir $WeaselDir
+    try {
+        if (-not $Quiet) { Write-Host '正在重建方案（rime.dll 维护模式）……' }
+        Invoke-RimeMaintenance -WeaselDir $WeaselDir -RimeUserDir $RimeUserDir
+        if ($ExpectAbsent) {
+            Assert-SchemaRemoved -RimeUserDir $RimeUserDir -SchemaId $SchemaId
+        } else {
+            Assert-SchemaDeployed -RimeUserDir $RimeUserDir -SchemaId $SchemaId
+        }
+    } finally {
+        if (-not $Quiet) { Write-Host '正在启动小狼毫服务……' }
+        Start-WeaselServer -WeaselDir $WeaselDir
+    }
 }
 
 function Read-ModuleSelection {
     while ($true) {
         Write-Host ''
-        Write-Host '请选择要安装的功能（逗号分隔，直接回车 = 全装）：'
+        Write-Host '请选择要安装的功能（逗号分隔，直接回车 = 安装 1-3）：'
         Write-Host '  1) emoji 候选（推荐）'
         Write-Host '  2) 英文单词混输（推荐）'
         Write-Host '  3) 符号短语 α/℃/≈（推荐）'
-        Write-Host '  4) 候选数 6（推荐）'
+        Write-Host '  4) 每页 6 个候选（可选，不选则沿用你原有的每页候选数）'
         $raw = Read-Host '选择'
-        if ([string]::IsNullOrWhiteSpace($raw)) { return @('emoji', 'english', 'symbols', 'page_size') }
+        if ([string]::IsNullOrWhiteSpace($raw)) { return @($script:DefaultModules) }
         $map = @{ '1' = 'emoji'; '2' = 'english'; '3' = 'symbols'; '4' = 'page_size' }
         $selected = @()
         $bad = $false
@@ -501,13 +694,13 @@ function Invoke-RimeEmojiPlusInstall {
 
     if (-not $SkipDeploy -and -not $WeaselDir) { $WeaselDir = Find-WeaselDir }
     if (-not $SkipDeploy -and -not $WeaselDir -and -not $Quiet) {
-        Write-Host '未能自动找到小狼毫安装目录（应包含 WeaselDeployer.exe）。' -ForegroundColor Yellow
+        Write-Host '未能自动找到小狼毫安装目录（应包含 rime.dll）。' -ForegroundColor Yellow
         $entered = Read-Host '请输入小狼毫安装目录，例如 "C:\Program Files\Rime\weasel-0.16.3"'
         if ($entered) { $WeaselDir = $entered.Trim().Trim('"') }
     }
     if (-not $SkipDeploy) {
-        if (-not $WeaselDir -or -not (Test-Path -LiteralPath (Join-Path $WeaselDir 'WeaselDeployer.exe'))) {
-            throw "小狼毫安装目录无效（需包含 WeaselDeployer.exe）：$WeaselDir"
+        if (-not $WeaselDir -or -not (Test-Path -LiteralPath (Join-Path $WeaselDir 'rime.dll'))) {
+            throw "小狼毫安装目录无效（需包含 rime.dll）：$WeaselDir"
         }
     }
 
@@ -558,9 +751,7 @@ function Invoke-RimeEmojiPlusInstall {
         if ($newText -ne $oldText) { Write-TextFileNoBom -Path $defaultPath -Text $newText }
 
         if (-not $SkipDeploy) {
-            if (-not $Quiet) { Write-Host '正在部署（WeaselDeployer）……' }
-            Invoke-WeaselDeploy -WeaselDir $WeaselDir
-            Restart-Weasel -WeaselDir $WeaselDir
+            Invoke-RimeDeploy -WeaselDir $WeaselDir -RimeUserDir $RimeUserDir -SchemaId 'luna_pinyin_emoji' -Quiet:$Quiet
         }
     } catch {
         if ($backupDir) { $_.Exception.Data['BackupDir'] = $backupDir }
@@ -600,7 +791,7 @@ function Invoke-RimeEmojiPlusUninstall {
     if (-not $RimeUserDir) { $RimeUserDir = Find-RimeUserDir }
     if (-not $RimeUserDir -or -not (Test-Path -LiteralPath $RimeUserDir)) { throw '找不到 Rime 用户目录' }
     if (-not $SkipDeploy -and -not $WeaselDir) { $WeaselDir = Find-WeaselDir }
-    if (-not $SkipDeploy -and -not $WeaselDir) { throw '找不到小狼毫安装目录（需包含 WeaselDeployer.exe）' }
+    if (-not $SkipDeploy -and -not $WeaselDir) { throw '找不到小狼毫安装目录（需包含 rime.dll）' }
 
     $manifest = Read-InstallManifest -RimeUserDir $RimeUserDir
     $knownFiles = @(
@@ -687,8 +878,7 @@ function Invoke-RimeEmojiPlusUninstall {
     if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
 
     if (-not $SkipDeploy) {
-        Invoke-WeaselDeploy -WeaselDir $WeaselDir
-        Restart-Weasel -WeaselDir $WeaselDir
+        Invoke-RimeDeploy -WeaselDir $WeaselDir -RimeUserDir $RimeUserDir -SchemaId 'luna_pinyin_emoji' -ExpectAbsent
     }
     $backupDirs = @(Get-ChildItem -Path $RimeUserDir -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue)
     if ($backupDirs.Count -gt 0) {

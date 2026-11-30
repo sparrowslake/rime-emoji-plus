@@ -64,6 +64,7 @@ function Test-Structural {
         if ($mask -band 4) { $mods += 'symbols' }
         $combos += , $mods
     }
+    foreach ($mods in $combos) { Test-Combo -Modules $mods }
     foreach ($mods in $combos) { Test-Combo -Modules ($mods + @('page_size')) }
 
     Write-Host '== 边界情况 =='
@@ -98,8 +99,9 @@ function Test-Deploy {
     if ($py.Name -eq 'py.exe' -or $py.Name -eq 'py') { $pyArgs = @('-3') }
 
     $cases = @(
-        @{ Name = 'all'; Modules = @('emoji', 'english', 'symbols', 'page_size'); English = $true; Emoji = $true; Symbols = $true },
-        @{ Name = 'emoji-only'; Modules = @('emoji', 'page_size'); English = $false; Emoji = $true; Symbols = $false }
+        @{ Name = 'all'; Modules = @('emoji', 'english', 'symbols', 'page_size'); English = $true; Emoji = $true; Symbols = $true; PageSize = 6; HeIndex = 5 },
+        @{ Name = 'default'; Modules = @('emoji', 'english', 'symbols'); English = $true; Emoji = $true; Symbols = $true; PageSize = 5; HeIndex = 4 },
+        @{ Name = 'emoji-only'; Modules = @('emoji', 'page_size'); English = $false; Emoji = $true; Symbols = $false; PageSize = 6; HeIndex = 0 }
     )
     foreach ($case in $cases) {
         Write-Host "== 沙箱部署：$($case.Name) =="
@@ -126,7 +128,7 @@ function Test-Deploy {
         Assert-True $r.deploy_ok "$($case.Name) : 部署成功"
         Assert-True $r.schema_selected "$($case.Name) : 选中方案"
         Assert-Equal 'luna_pinyin_emoji' $r.current_schema "$($case.Name) : 当前方案"
-        Assert-Equal 6 $r.page_size "$($case.Name) : page_size = 6"
+        Assert-Equal $case.PageSize $r.page_size "$($case.Name) : page_size = $($case.PageSize)"
         Assert-Equal 0 @($r.log_errors).Count "$($case.Name) : 部署日志无 ERROR"
         Assert-True (Test-Path (Join-Path $tmp 'build/luna_pinyin_emoji.schema.yaml')) "$($case.Name) : 生成 build 产物"
 
@@ -146,7 +148,7 @@ function Test-Deploy {
             Assert-Equal 'hello' $hello[0] "$($case.Name) : hello 首选"
             $he = Get-CandidateTexts $r.inputs.he
             Assert-True (-not ($he[0] -match '^[A-Za-z]+$')) "$($case.Name) : he 首选不是英文"
-            Assert-Equal 'he' $he[5] "$($case.Name) : he 位于第 6 位"
+            Assert-Equal 'he' $he[$case.HeIndex] "$($case.Name) : he 位于第 $($case.HeIndex + 1) 位"
         } else {
             Assert-True (-not ($hello -contains 'hello')) "$($case.Name) : 无 english 模块时没有 hello 候选"
         }
@@ -169,6 +171,23 @@ function Test-Deploy {
     }
 }
 
+function Test-NativeDeploy {
+    $weasel = Find-WeaselDir
+    if (-not $weasel) { Write-Host '== PowerShell 维护部署：跳过（未找到小狼毫） =='; return }
+    Write-Host '== PowerShell 维护部署（不经过 Python） =='
+    $tmp = Join-Path $env:TEMP 'rep-native-deploy'
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    Invoke-RimeEmojiPlusInstall -Modules @('emoji', 'english', 'symbols') -RimeUserDir $tmp -SkipDeploy -Quiet | Out-Null
+
+    Assert-Throws { Assert-SchemaDeployed -RimeUserDir $tmp -SchemaId 'luna_pinyin_emoji' } '未部署时校验必须失败'
+    Invoke-RimeMaintenance -WeaselDir $weasel -RimeUserDir $tmp
+    Assert-True (Test-SchemaInBuildDefault -RimeUserDir $tmp -SchemaId 'luna_pinyin_emoji') '维护后 build/default.yaml 含新方案'
+    Assert-True (Test-Path (Join-Path $tmp 'build/luna_pinyin_emoji.schema.yaml')) '维护后生成 build schema'
+    Assert-SchemaDeployed -RimeUserDir $tmp -SchemaId 'luna_pinyin_emoji'
+}
+
 Test-Structural
 Test-Deploy
+Test-NativeDeploy
 Complete-Tests 'smoke'

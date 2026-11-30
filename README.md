@@ -1,7 +1,7 @@
 # rime-emoji-plus
 
 给 Windows 小狼毫（Weasel）的一键增强包：**emoji 候选**、**英文单词混输**、
-**符号短语**，以及 6 个候选的翻页宽度。安装为独立方案
+**符号短语**（可选每页 6 个候选）。安装为独立方案
 「朙月拼音·Emoji」（`luna_pinyin_emoji`），不修改现有的方案、
 词库或 `custom_phrase.txt`。
 
@@ -26,10 +26,10 @@ emoji 候选只在**首选是多字词**时出现，且可以用方案开关
 ## 安装
 
 1. 打开 [Releases](https://github.com/sparrowslake/rime-emoji-plus/releases)
-   下载最新的 `rime-emoji-plus-v1.0.0.zip`（GitHub 用户名如与链接不符，以
+   下载最新的 `rime-emoji-plus-v1.0.1.zip`（GitHub 用户名如与链接不符，以
    Release 页面为准）。
 2. 解压到任意目录（例如 `D:\rime-emoji-plus`）。
-3. 双击 `installer\install.bat`，按提示选择功能（直接回车 = 全装）。
+3. 双击 `installer\install.bat`，按提示选择功能（直接回车 = 推荐模块）。
 4. 安装器会备份、复制文件、部署并重启小狼毫。
 5. 按 **F4** 或 **Ctrl+`** 打开方案选单，选择「朙月拼音·Emoji」。
 
@@ -42,8 +42,9 @@ emoji 候选只在**首选是多字词**时出现，且可以用方案开关
 
 - 方案切换：F4 / Ctrl+`。
 - emoji 开关：F4 菜单里勾选 `emoji_suggestion`，或使用方案开关快捷键。
-- 候选数是 6；想改：编辑 `%APPDATA%\Rime\luna_pinyin_emoji.schema.yaml`
-  里的 `menu/page_size` 后重新部署，或卸载后重装时取消「候选数 6」。
+- 每页候选数沿用你原有的设置（通常 5）；想要每页 6 个，可重装时选
+  「每页 6 个候选」，或编辑 `%APPDATA%\Rime\luna_pinyin_emoji.schema.yaml`
+  里的 `menu/page_size` 后重新部署。
 
 ## 模块
 
@@ -56,7 +57,8 @@ emoji 候选只在**首选是多字词**时出现，且可以用方案开关
   `data/easy_en.schema.yaml`
 - **symbols**：`data/symbols.dict.yaml` + `data/symbols.schema.yaml`
   （符号短语，独立翻译器，不影响你自己的 `custom_phrase.txt`）
-- **page_size**：schema 内 `menu/page_size: 6`
+- **page_size（可选）**：schema 内 `menu/page_size: 6`；默认不安装，
+  不选时沿用你原有的每页候选数（通常 5）
 
 ## 常见问题
 
@@ -65,6 +67,11 @@ emoji 候选只在**首选是多字词**时出现，且可以用方案开关
 
 **英文候选不出来？** 确认安装时选了 english 模块，并在
 `%APPDATA%\Rime\build\` 里能看到 `easy_en.*` 编译产物；然后重新部署。
+
+**安装后 F4 里找不到「朙月拼音·Emoji」？** 安装器会先停止小狼毫服务，再用
+`rime.dll` 完整重建方案，并校验 `build/default.yaml` 与
+`build/luna_pinyin_emoji.schema.yaml`；校验失败会直接报错退出，不会假装成功。
+按报错提示删除 `%APPDATA%\Rime\build` 后重跑安装即可。
 
 **我自己改过上游 `luna_pinyin` 方案怎么办？** 本方案用
 `__include: luna_pinyin_simp.schema:/` 继承你机器上的上游方案，
@@ -87,7 +94,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/smoke.ps1
 
 `tests/smoke.ps1` 会用 `tools/check_schema.py` 在**临时用户目录**里
 调用 `rime.dll` 真实部署并抓候选（需要 Python 3，小狼毫已安装），
-不碰你的真实配置。
+并在另一个临时目录里实测安装器自身的 PowerShell 维护部署；
+两者都不会碰你的真实配置。
 
 ## 授权
 
